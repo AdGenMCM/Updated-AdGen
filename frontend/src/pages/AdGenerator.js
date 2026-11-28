@@ -15,6 +15,20 @@ import CreditPackModal from "../components/billing/CreditPackModal";
 import { Crown, ShoppingCart } from "lucide-react";
 
 
+const IMAGE_FORMATS = [
+  { value: "1024x1024", label: "Square 1:1" },
+  { value: "1008x1792", label: "Story 9:16" },
+  { value: "1792x1008", label: "Widescreen 16:9" },
+  { value: "1024x1280", label: "Feed 4:5" },
+  { value: "1200x628", label: "Landscape Ad 1.91:1" },
+  { value: "1536x512", label: "Banner 3:1" },
+];
+
+const normalizeImageSize = (size) => {
+  const normalized = ({ "1024x1792": "1008x1792", "1792x1024": "1792x1008" })[size] || size;
+  return IMAGE_FORMATS.some((format) => format.value === normalized) ? normalized : "";
+};
+
 const INITIAL_FORM = {
   companyName: "",
   product_name: "",
@@ -117,7 +131,7 @@ const IMAGE_TEMPLATES = [
       audience: "Style-conscious shoppers who value comfort and versatility",
       tone: "Modern, bold, and confident",
       platform: "Instagram / Meta Feed",
-      imageSize: "1024x1792",
+      imageSize: "1008x1792",
       offer: "Free shipping this week",
       cta: "Shop the Drop",
       headline: "Built for Every Day",
@@ -140,7 +154,7 @@ const IMAGE_TEMPLATES = [
       audience: "Busy adults who want a clear and sustainable fitness plan",
       tone: "Motivational, direct, and encouraging",
       platform: "Instagram / Meta Feed",
-      imageSize: "1024x1792",
+      imageSize: "1008x1792",
       offer: "Start your first week free",
       cta: "Start Training",
       headline: "Your Stronger Start",
@@ -163,7 +177,7 @@ const IMAGE_TEMPLATES = [
       audience: "Small business owners, operations teams, and growing startups",
       tone: "Clear, professional, and helpful",
       platform: "LinkedIn",
-      imageSize: "1792x1024",
+      imageSize: "1792x1008",
       offer: "14-day free trial",
       cta: "Start Free Trial",
       headline: "Automate the Busywork",
@@ -209,7 +223,7 @@ const IMAGE_TEMPLATES = [
       audience: "Homebuyers and renters searching for a modern, well-located property",
       tone: "Polished, trustworthy, and aspirational",
       platform: "Instagram / Meta Feed",
-      imageSize: "1024x1792",
+      imageSize: "1008x1792",
       offer: "Schedule a private tour",
       cta: "Book a Tour",
       headline: "Your Next Address Awaits",
@@ -232,7 +246,7 @@ const IMAGE_TEMPLATES = [
       audience: "Business owners and decision-makers looking for experienced guidance",
       tone: "Professional, credible, and approachable",
       platform: "LinkedIn",
-      imageSize: "1792x1024",
+      imageSize: "1792x1008",
       offer: "Free 30-minute consultation",
       cta: "Book a Call",
       headline: "Build Your Next Stage",
@@ -542,11 +556,7 @@ function AdGenerator() {
     const platform = PLATFORM_LABELS[platformRaw] || platformRaw || "";
     const stylePreset = STYLE_MAP[brandKit.imageStyle || ""] || "";
 
-    const imageSize = ["1024x1024", "1024x1792", "1792x1024"].includes(
-      brandKit.aspectRatioPreference
-    )
-      ? brandKit.aspectRatioPreference
-      : "";
+    const imageSize = normalizeImageSize(brandKit.aspectRatioPreference);
 
     return {
       companyName: brandKit.brandName || "",
@@ -1412,33 +1422,18 @@ function AdGenerator() {
                     role="group"
                     aria-label="Quick Create aspect ratio"
                   >
-                    <button
-                      type="button"
-                      className={form.imageSize === "1024x1024" ? "active" : ""}
-                      onClick={() => handleChange({ target: { name: "imageSize", value: "1024x1024" } })}
-                      disabled={loading || referenceUploading}
-                      aria-pressed={form.imageSize === "1024x1024"}
-                    >
-                      Square 1:1
-                    </button>
-                    <button
-                      type="button"
-                      className={form.imageSize === "1024x1792" ? "active" : ""}
-                      onClick={() => handleChange({ target: { name: "imageSize", value: "1024x1792" } })}
-                      disabled={loading || referenceUploading}
-                      aria-pressed={form.imageSize === "1024x1792"}
-                    >
-                      Portrait 9:16
-                    </button>
-                    <button
-                      type="button"
-                      className={form.imageSize === "1792x1024" ? "active" : ""}
-                      onClick={() => handleChange({ target: { name: "imageSize", value: "1792x1024" } })}
-                      disabled={loading || referenceUploading}
-                      aria-pressed={form.imageSize === "1792x1024"}
-                    >
-                      Landscape 16:9
-                    </button>
+                    {IMAGE_FORMATS.map(({ value, label }) => (
+                      <button
+                        key={value}
+                        type="button"
+                        className={form.imageSize === value ? "active" : ""}
+                        onClick={() => handleChange({ target: { name: "imageSize", value } })}
+                        disabled={loading || referenceUploading}
+                        aria-pressed={form.imageSize === value}
+                      >
+                        {label}
+                      </button>
+                    ))}
                   </div>
                 </div>
 
@@ -2244,12 +2239,12 @@ function AdGenerator() {
 
                 <div className="field">
                   <div className="field-label">
-                    Aspect Ratio {fieldBadge("imageSize")} <InfoTip text="Choose the format based on where the ad will appear. Square for feeds, portrait for stories/reels, landscape for wide placements." />
+                    Aspect Ratio {fieldBadge("imageSize")} <InfoTip text="Choose the format based on where the ad will appear. Square or 4:5 for feeds, 9:16 for stories/reels, 16:9 or 1.91:1 for landscape ads, and 3:1 for banners." />
                   </div>
                   <select name="imageSize" value={form.imageSize} onChange={handleChange} disabled={loading}>
-                    <option value="1024x1024">1:1 Square</option>
-                    <option value="1024x1792">9:16 Portrait</option>
-                    <option value="1792x1024">16:9 Landscape</option>
+                    {IMAGE_FORMATS.map(({ value, label }) => (
+                      <option key={value} value={value}>{label}</option>
+                    ))}
                   </select>
                 </div>
               </div>

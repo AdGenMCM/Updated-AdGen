@@ -1021,3 +1021,6 @@
     min-height: 32px;
   }
 }
+
+/* Preserve the full advertising image in the fixed-size preview. */
+.lib-media img { object-fit: contain; }

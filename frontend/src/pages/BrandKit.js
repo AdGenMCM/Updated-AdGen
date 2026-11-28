@@ -122,6 +122,7 @@ function hydrateBrandKit(source) {
   return {
     ...defaultKit,
     ...selected,
+    aspectRatioPreference: ({ "1024x1792": "1008x1792", "1792x1024": "1792x1008" })[selected.aspectRatioPreference] || selected.aspectRatioPreference || "",
     colors: { ...defaultKit.colors, ...(selected.colors || {}) },
     colorEnabled: { ...defaultKit.colorEnabled, ...(selected.colorEnabled || {}) },
     fonts: { ...defaultKit.fonts, ...(selected.fonts || {}) },
@@ -1446,9 +1447,12 @@ export default function BrandKit() {
                   onChange={(e) => updateKit("aspectRatioPreference", e.target.value)}
                 >
                   <option value="">No default — choose each time</option>
-                  <option value="1024x1024">Square (1024×1024)</option>
-                  <option value="1024x1792">Portrait (1024×1792)</option>
-                  <option value="1792x1024">Landscape (1792×1024)</option>
+                  <option value="1024x1024">Square 1:1 (1024×1024)</option>
+                  <option value="1008x1792">Story 9:16 (1008×1792)</option>
+                  <option value="1792x1008">Widescreen 16:9 (1792×1008)</option>
+                  <option value="1024x1280">Feed 4:5 (1024×1280)</option>
+                  <option value="1200x628">Landscape Ad 1.91:1 (1200×628)</option>
+                  <option value="1536x512">Banner 3:1 (1536×512)</option>
                 </select>
 
                 <small className="brandkit-helper-text">

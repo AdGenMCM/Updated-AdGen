@@ -2146,3 +2146,9 @@
   border-color: rgba(245, 158, 11, .72) !important;
   box-shadow: 0 0 0 3px rgba(245, 158, 11, .10);
 }
+
+/* Six-format selector: allow labels to wrap without horizontal overflow. */
+.adgen-quick-aspect-ratio { grid-template-columns: minmax(0, 1fr); }
+.adgen-quick-aspect-selector { width: 100%; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+.adgen-quick-aspect-selector button { white-space: normal; padding: 8px; }
+@media (max-width: 560px) { .adgen-quick-aspect-selector { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

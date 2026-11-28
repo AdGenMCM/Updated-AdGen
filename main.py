@@ -277,6 +277,7 @@ def admin_health():
 OPENAI_API_KEY = (os.getenv("OPENAI_API_KEY") or "").strip()
 OPENAI_TEXT_MODEL = (os.getenv("OPENAI_TEXT_MODEL") or "gpt-5.5").strip()
 OPENAI_IMAGE_MODEL = (os.getenv("OPENAI_IMAGE_MODEL") or "gpt-image-2").strip()
+print(f"[ADGen] OpenAI Image Model: {OPENAI_IMAGE_MODEL}", flush=True)
 
 if not OPENAI_API_KEY:
     raise RuntimeError("OPENAI_API_KEY is missing.")
@@ -310,15 +311,32 @@ def public_image_generation_error(exc: Exception) -> str:
     )
 
 
+IMAGE_GENERATION_SIZES = {
+    "1024x1024": "1024x1024",
+    "1024x1792": "1024x1792",  # legacy callers
+    "1792x1024": "1792x1024",  # legacy callers
+    "1008x1792": "1008x1792",
+    "1792x1008": "1792x1008",
+    "1024x1280": "1024x1280",
+    "1200x628": "1280x672",  # API dimensions must be multiples of 16
+    "1536x512": "1536x512",
+}
+
+
 def generate_gpt_image_bytes(
     prompt: str,
     size: str = "1024x1024",
     input_image_url: str | None = None,
     input_image_urls: Optional[List[str]] = None,
 ) -> bytes:
-    allowed_sizes = {"1024x1024", "1024x1792", "1792x1024"}
-    safe_size = size if size in allowed_sizes else "1024x1024"
+    # Keep legacy requests compatible while generating exact new formats.
+    requested_size = (size or "1024x1024").lower().replace(" ", "")
+    safe_size = IMAGE_GENERATION_SIZES.get(requested_size, "1024x1024")
     model = OPENAI_IMAGE_MODEL
+    prompt += (
+        f"\nCompose specifically for the {size_to_aspect_ratio(requested_size).replace('x', ':')} "
+        "canvas. Keep important product details, logos and ad text comfortably inside the edges."
+    )
 
     image_urls = []
 
@@ -378,7 +396,16 @@ def generate_gpt_image_bytes(
     if not image_b64:
         raise RuntimeError("GPT Image returned no image data.")
 
-    return base64.b64decode(image_b64)
+    image_bytes = base64.b64decode(image_b64)
+    if requested_size == "1200x628":
+        from PIL import Image, ImageOps
+
+        with Image.open(io.BytesIO(image_bytes)) as image:
+            fitted = ImageOps.fit(image, (1200, 628), method=Image.Resampling.LANCZOS)
+            buffer = io.BytesIO()
+            fitted.save(buffer, format="PNG")
+            return buffer.getvalue()
+    return image_bytes
 
 
 # ---------------- Models ----------------
@@ -1788,10 +1815,16 @@ def _extract_json_object(text: str) -> dict:
 
 def size_to_aspect_ratio(size: str) -> str:
     s = (size or "").lower().replace(" ", "")
-    if s in ("1024x1792", "720x1280", "1080x1920"):
+    if s in ("1024x1792", "1008x1792", "720x1280", "1080x1920"):
         return "9x16"
-    if s in ("1792x1024", "1280x720", "1920x1080"):
+    if s in ("1792x1024", "1792x1008", "1280x720", "1920x1080"):
         return "16x9"
+    if s == "1024x1280":
+        return "4x5"
+    if s == "1200x628":
+        return "1.91x1"
+    if s == "1536x512":
+        return "3x1"
     return "1x1"
 
 
