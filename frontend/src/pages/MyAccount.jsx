@@ -1,3 +1,4 @@
+import { billingPlanLabel, billingRate, scheduledChange, trialBillingCopy } from "../utils/billingSchedule";
 import useTrialClock from "../hooks/useTrialClock";
 import { planAccess, trialEndLabel, trialRemainingLabel } from "../utils/planAccess";
 import React, { useEffect, useMemo, useState } from "react";
@@ -98,6 +99,7 @@ export default function MyAccount() {
   const [storageLoading, setStorageLoading] = useState(false);
   const [dismissing, setDismissing] = useState(false);
   const [billingSyncing, setBillingSyncing] = useState(false);
+  const [billingRefreshFailed, setBillingRefreshFailed] = useState(false);
   const [accountAccess, setAccountAccess] = useState(null);
   const [entitlements, setEntitlements] = useState(null);
   const [creditPacksOpen, setCreditPacksOpen] = useState(false);
@@ -369,13 +371,16 @@ export default function MyAccount() {
       params.get("billing_return") === "1" ||
       localStorage.getItem("adgen_billing_portal_return") === "1";
 
-    if (!returnedFromBilling) return;
+    // Also refresh an existing subscription when My Account is opened. This
+    // handles a schedule created before the schedule webhooks were enabled.
+    if (!returnedFromBilling && !stripe?.subscriptionId) return;
 
     let cancelled = false;
 
     const synchronizeBillingReturn = async () => {
       try {
         setBillingSyncing(true);
+        setBillingRefreshFailed(false);
         setError("");
 
         const token = await currentUser.getIdToken(true);
@@ -383,14 +388,17 @@ export default function MyAccount() {
 
         if (!cancelled) {
           await refreshUsage();
-          localStorage.removeItem("adgen_billing_portal_return");
-          navigate("/account", { replace: true });
+          if (returnedFromBilling) {
+            localStorage.removeItem("adgen_billing_portal_return");
+            if (params.get("billing_return") === "1") navigate("/account", { replace: true });
+          }
         }
       } catch (syncError) {
         if (!cancelled) {
+          setBillingRefreshFailed(true);
           setError(
             syncError?.message ||
-              "Your Stripe change succeeded, but ADGen could not refresh access yet."
+              "ADGen could not refresh billing details. Check your upcoming plan in the secure billing portal."
           );
         }
       } finally {
@@ -407,7 +415,7 @@ export default function MyAccount() {
     };
     // refreshUsage intentionally uses the current authenticated account.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentUser?.uid, location.search, navigate]);
+  }, [currentUser?.uid, stripe?.subscriptionId, location.search, navigate]);
 
   if (!currentUser) {
     return (
@@ -443,6 +451,9 @@ export default function MyAccount() {
   const hasRequestedTier = Boolean(requestedTier);
   const requestedLabel = tierLabels[requestedTier] || requestedTier;
   const currentLabel = access.trialing ? "Pro Trial" : tierLabels[tier] || tier;
+  const upcomingChange = billingRefreshFailed ? null : scheduledChange(stripe, trialClock);
+  const cancellationDate = Number(stripe?.accessEndsAt || (stripe?.cancelAtPeriodEnd ? (access.trialing ? stripe?.trialEnd : stripe?.currentPeriodEnd) : 0)) || null;
+  const nextRate = billingRate(upcomingChange);
   const statusLabel = statusLabels[status] || status;
   const hasWorkspaceAccess =
     status === "active" ||
@@ -789,7 +800,7 @@ export default function MyAccount() {
                       <p className="acct-v2-trial-countdown">{trialRemainingLabel(stripe?.trialEnd, trialClock)} · Ends {trialEndLabel(stripe?.trialEnd)}</p>
                     </div>
                   </div>
-                  <p>{stripe?.cancelAtPeriodEnd ? "Your trial is scheduled to end without a subscription charge. Your workspace will return to Free." : "Your card will automatically be charged $79.99/month plus applicable tax after the trial ends unless you cancel beforehand. Full paid Pro limits unlock after successful payment."}</p>
+                  <p>{billingSyncing ? "Refreshing your Stripe renewal details…" : billingRefreshFailed ? "Open the secure billing portal to confirm your upcoming plan and payment." : trialBillingCopy(stripe, trialClock)}</p>
                   <p><strong>Trial allowances:</strong> 5 images, 1 video credit, 3 Optimizer runs, 10 campaign analyses, 1 Brand Kit and 2 GB storage.</p>
                   <button type="button" className="acct-v2-secondary" onClick={openBillingPortal} disabled={loadingPortal}>Manage or cancel trial <ArrowRight size={15} /></button>
                 </div>
@@ -799,6 +810,22 @@ export default function MyAccount() {
                   <h3>Trial ended</h3>
                   <p>Your trial has ended. Paid access requires successful payment.</p>
                   <button type="button" className="acct-v2-secondary" onClick={openBillingPortal} disabled={loadingPortal}>Manage payment</button>
+                </div>
+              )}
+              {upcomingChange && !billingSyncing && (
+                <div className="acct-v2-trial-note acct-v2-scheduled-note">
+                  <span className="acct-v2-scheduled-eyebrow">Scheduled plan change</span>
+                  <h3>{currentLabel} <ArrowRight size={15} /> {billingPlanLabel(upcomingChange.tier)}</h3>
+                  {nextRate && <strong className="acct-v2-scheduled-rate">{nextRate} <small>+ applicable tax</small></strong>}
+                  <p>Scheduled for {formatUnixDate(upcomingChange.effectiveAt)}. Your current plan and allowances remain in place until the change takes effect.</p>
+                  <p>Review the final payment and manage your scheduled change in the secure billing portal.</p>
+                </div>
+              )}
+              {cancellationDate && !billingSyncing && !billingRefreshFailed && ["active", "trialing", "past_due"].includes(stripe?.rawStatus || stripe?.status) && (
+                <div className="acct-v2-trial-note acct-v2-scheduled-note">
+                  <span className="acct-v2-scheduled-eyebrow">Scheduled cancellation</span>
+                  <h3>Subscription ends {formatUnixDate(cancellationDate)}</h3>
+                  <p>Your subscription is scheduled to end on this date. After it ends, your workspace returns to Free and unused purchased credits remain on your account.</p>
                 </div>
               )}
               {entitlements?.usage?.campaignAnalyses?.cap != null && (

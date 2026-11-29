@@ -27,6 +27,7 @@ class TestTrialSchedule(unittest.TestCase):
     def test_day7(self): self.check(7, 'pro_trial_day7')
     def test_day9(self): self.check(9, 'pro_trial_day9')
     def test_cancel_scheduled(self): self.check(9, None, cancelAtPeriodEnd=True)
+    def test_schedule_cancel_at_trial_end(self): self.check(9, None, accessEndsAt=END)
     def test_expired_unpaid(self): self.check(10, None)
     def test_canceled(self): self.check(10, 'pro_trial_canceled', rawStatus='canceled', status='inactive')
     def test_paid(self): self.check(10, 'pro_trial_converted', trialPaid=True, status='active', rawStatus='active')
@@ -50,6 +51,12 @@ class TestMilestones(unittest.TestCase):
         self.mod.subscription_milestones(None,'uid',dict(TRIAL,subscriptionId='sub',trialPaid=True,trialPaidInvoiceId='in'),dict(id='in',status='paid',amount_paid=7999,currency='usd'))
         self.assertEqual([e[0] for e in self.events],['trial_started','trial_converted','purchase_completed'])
         self.assertEqual(self.events[-1][1]['metadata']['value'],79.99)
+    def test_starter_paid_conversion(self):
+        self.mod.subscription_milestones(None,'uid',dict(TRIAL,subscriptionId='sub',trialPaid=True,trialPaidInvoiceId='in',tier='starter_monthly',trialPaidTier='starter_monthly'),dict(id='in',status='paid',amount_paid=3499,currency='usd'))
+        self.assertEqual([e[0] for e in self.events],['trial_started','trial_converted','purchase_completed'])
+        self.assertEqual(self.events[0][1]['metadata']['tier'],'pro_monthly')
+        self.assertEqual(self.events[-1][1]['metadata']['tier'],'starter_monthly')
+        self.assertEqual(self.events[-1][1]['metadata']['value'],34.99)
     def test_other_invoice_not_conversion(self):
         self.mod.subscription_milestones(None,'uid',dict(TRIAL,subscriptionId='sub',trialPaid=True,trialPaidInvoiceId='in'),dict(id='other',status='paid',amount_paid=7999))
         self.assertEqual(len(self.events),1)

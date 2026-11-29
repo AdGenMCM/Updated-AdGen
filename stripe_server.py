@@ -3,6 +3,7 @@ import os
 import json
 import time
 import uuid
+from billing_schedule import project_billing, object_id, paid_invoice_tier
 from trial_policy import TRIAL_DAYS, TRIAL_MARKER, trial_subscription, subscription_access, is_positive_paid_invoice
 from typing import Optional, Dict, Any
 
@@ -309,6 +310,7 @@ def persist_subscription(db, uid, subscription, *, invoice=None):
     is_trial = is_trial or (current.get("subscriptionId") == sub_id and current.get("isProTrial") is True)
     paid = bool(current.get("subscriptionId") == sub_id and current.get("trialPaid") is True)
     paid_invoice = current.get("trialPaidInvoiceId") if paid else None
+    paid_tier = current.get("trialPaidTier") if paid else None
     if is_trial and not paid and subscription.get("status") == "active":
         candidates = [invoice] if invoice is not None else []
         candidates += list(stripe.Invoice.list(subscription=sub_id, status="paid", limit=100).data or [])
@@ -316,16 +318,27 @@ def persist_subscription(db, uid, subscription, *, invoice=None):
             if candidate and _invoice_subscription_id(candidate) == sub_id and is_positive_paid_invoice(candidate):
                 paid = True
                 paid_invoice = candidate.get("id")
+                paid_tier = paid_invoice_tier(candidate, price_id_to_tier) or tier
                 break
     # Persist the original trial markers even if Stripe removes trial_start on a later update.
     if is_trial and not trial_subscription(subscription):
         subscription = dict(subscription)
         subscription["metadata"] = {**(subscription.get("metadata") or {}), TRIAL_MARKER: "1"}
     status, effective_tier = subscription_access(subscription, tier, paid)
-    update = {"customerId": customer_id, "subscriptionId": sub_id, "status": status,
+    # A schedule is read-only billing information, not the current plan.
+    try:
+        billing = project_billing(subscription, tier, end, price_id_to_tier,
+                                  stripe.SubscriptionSchedule.retrieve, stripe.Price.retrieve)
+    except Exception as exc:
+        print("BILLING SCHEDULE READ FAILED:", type(exc).__name__, flush=True)
+        billing = {"billingScheduleKnown": False, "scheduledPlanChange": None,
+                   "currentRecurringPrice": None, "accessEndsAt": None,
+                   "subscriptionScheduleId": object_id(subscription.get("schedule"))}
+    update = {**billing, "customerId": customer_id, "subscriptionId": sub_id, "status": status,
               "tier": effective_tier, "priceId": price_id, "rawStatus": subscription.get("status"),
               "currentPeriodStart": start, "currentPeriodEnd": end,
               "isProTrial": is_trial, "trialPaid": paid, "trialPaidInvoiceId": paid_invoice,
+              "trialPaidTier": paid_tier,
               "trialStart": subscription.get("trial_start") or (current.get("trialStart") if current.get("subscriptionId") == sub_id and is_trial else None), "trialEnd": subscription.get("trial_end") or (current.get("trialEnd") if current.get("subscriptionId") == sub_id and is_trial else None),
               "cancelAtPeriodEnd": bool(subscription.get("cancel_at_period_end")),
               "updatedAt": firestore.SERVER_TIMESTAMP,
@@ -349,6 +362,8 @@ def persist_subscription(db, uid, subscription, *, invoice=None):
             confirmed_invoice = None
             if projected.get("trialPaid") and projected.get("trialPaidInvoiceId"):
                 confirmed_invoice = invoice if invoice and invoice.get("id") == projected["trialPaidInvoiceId"] else stripe.Invoice.retrieve(projected["trialPaidInvoiceId"])
+            if confirmed_invoice and not projected.get("trialPaidTier"):
+                projected = {**projected, "trialPaidTier": paid_invoice_tier(confirmed_invoice, price_id_to_tier) or projected.get("tier")}
             subscription_milestones(db, uid, projected, confirmed_invoice)
         except Exception as exc:
             print("PRO TRIAL MILESTONE ERROR:", repr(exc), flush=True)
@@ -1218,6 +1233,22 @@ async def stripe_webhook(request: Request):
                     metadata=metadata,
                 )
 
+    elif event_type in {
+        "subscription_schedule.created", "subscription_schedule.updated",
+        "subscription_schedule.released", "subscription_schedule.completed",
+        "subscription_schedule.canceled", "subscription_schedule.aborted",
+    }:
+        # Schedule edits can arrive without a subscription.updated event.
+        # Re-read current Stripe state, never grant access from a future phase.
+        customer_id = object_id(obj.get("customer"))
+        uid = _resolve_uid_for_customer(db, customer_id) if customer_id else None
+        if uid:
+            subscription = _select_relevant_subscription(customer_id)
+            if subscription:
+                projected = persist_subscription(db, uid, subscription)
+                if projected.get("billingScheduleKnown") is False:
+                    return JSONResponse(status_code=503, content={"error": "Billing schedule not yet available"})
+
     elif event_type == "invoice.payment_failed":
         customer_id = obj.get("customer")
         uid = _resolve_uid_for_customer(db, customer_id)
@@ -1444,6 +1475,9 @@ def sync_subscription(
             "tier": resolved_tier,
             "current_period_start": resolved_period_start,
             "current_period_end": resolved_period_end,
+            "scheduled_plan_change": projected.get("scheduledPlanChange"),
+            "billing_schedule_known": projected.get("billingScheduleKnown"),
+            "access_ends_at": projected.get("accessEndsAt"),
         }
 
     except HTTPException:
@@ -1501,20 +1535,20 @@ def claim_trial_milestones(authorization: Optional[str] = Header(default=None)):
                     "firstPaidPurchaseTracked": True,
                     "firstPaidPurchaseResolvedAt": firestore.SERVER_TIMESTAMP,
                     "firstPaidPurchaseSubscriptionId": meta.get("subscriptionId"),
-                    "firstPaidPurchaseTier": "pro_monthly",
+                    "firstPaidPurchaseTier": meta.get("tier") or "pro_monthly",
                     "firstPaidPurchaseValue": meta.get("value"),
                     "firstPaidPurchaseCurrency": meta.get("currency")}}, merge=True)
             tx.set(event_ref, {"browserAnalyticsClaimed": True,
                                "browserAnalyticsClaimedAt": firestore.SERVER_TIMESTAMP}, merge=True)
             return True
         if claim(db.transaction()):
-            params = {"plan": "pro_monthly"} if name.startswith("trial_") or name == "purchase_completed" else {}
+            params = {"plan": meta.get("tier") or "pro_monthly"} if name.startswith("trial_") or name == "purchase_completed" else {}
             if meta.get("platform"):
                 params["platform"] = meta["platform"]
             if name == "purchase_completed":
                 params.update({"transaction_id": meta["invoiceId"], "value": float(meta["value"]),
                                "currency": meta.get("currency") or "USD",
-                               "items": [{"item_id": "pro_monthly", "item_name": "ADGen Pro",
+                               "items": [{"item_id": params["plan"], "item_name": "ADGen " + _tier_label(params["plan"]),
                                           "price": float(meta["value"]), "quantity": 1}]})
             claimed.append({"name": name, "params": params})
     return {"events": claimed}

@@ -1015,3 +1015,14 @@
   .acct-v2-trial-note { padding: 14px; }
   .acct-v2-trial-note .acct-v2-secondary { width: 100%; }
 }
+
+/* Stripe-managed scheduled billing changes */
+.acct-v2-scheduled-note {
+  background: rgba(139, 92, 246, 0.07);
+  border-color: rgba(167, 139, 250, 0.25);
+}
+.acct-v2-scheduled-eyebrow { font-size: 10px; letter-spacing: .1em; text-transform: uppercase; font-weight: 700; color: #c4b5fd; }
+.acct-v2-scheduled-note h3 { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.acct-v2-scheduled-note h3 svg { color: #a78bfa; }
+.acct-v2-scheduled-rate { color: #e2e8f0; font-size: 20px; }
+.acct-v2-scheduled-rate small { color: #94a3b8; font-size: 12px; font-weight: 500; }

@@ -1,3 +1,4 @@
+import { trialBillingCopy, trialEndsWithoutRenewal } from "../utils/billingSchedule";
 import useTrialClock from "../hooks/useTrialClock";
 import { planAccess, trialEndLabel, trialRemainingLabel } from "../utils/planAccess";
 import "./Dashboard.css";
@@ -160,7 +161,7 @@ export default function Dashboard() {
         />
       </section>
 
-      {access.trialing && <section className="dashboard-trial-note"><strong>Pro free trial · {trialRemainingLabel(stripe?.trialEnd, trialClock)} · Ends {trialEndLabel(stripe?.trialEnd)}</strong><p>{stripe?.cancelAtPeriodEnd ? "Your trial is scheduled to end without renewal." : "Connect Google or Meta Ads and run your first Campaign Intelligence analysis. Your subscription renews at $79.99/month plus applicable tax unless canceled before the trial ends."}</p><a href="/insights">Open Insights</a> · <a href="/account">Manage trial</a></section>}
+      {access.trialing && <section className="dashboard-trial-note"><strong>Pro free trial · {trialRemainingLabel(stripe?.trialEnd, trialClock)} · Ends {trialEndLabel(stripe?.trialEnd)}</strong><p>{!trialEndsWithoutRenewal(stripe) && "Connect Google or Meta Ads and run your first Campaign Intelligence analysis. "}{trialBillingCopy(stripe, trialClock)}</p><a href="/insights">Open Insights</a> · <a href="/account">Manage trial</a></section>}
       <div className="dashboard-top">
         <div className="dashboard-stats">
           <StatCard

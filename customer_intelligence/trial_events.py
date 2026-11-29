@@ -28,7 +28,8 @@ def subscription_milestones(db, uid, info, invoice=None):
         amount = int(invoice.get('amount_paid') or 0)
         if amount <= 0 or invoice.get('status') != 'paid':
             return
-        meta = {**meta, 'invoiceId': invoice['id'], 'value': amount / 100,
+        meta = {**meta, 'tier': info.get('trialPaidTier') or info.get('tier') or 'pro_monthly',
+                'invoiceId': invoice['id'], 'value': amount / 100,
                 'currency': str(invoice.get('currency') or 'usd').upper()}
         milestone(db, uid, 'trial_converted', scope=sub, metadata=meta)
         milestone(db, uid, 'purchase_completed', scope=sub, metadata=meta)

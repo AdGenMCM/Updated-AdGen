@@ -15,7 +15,7 @@ def select_trial_message(info, now, *, analyzed=False):
         return 'pro_trial_canceled' if now <= end + 7*DAY else None
     if raw in {'past_due', 'unpaid', 'incomplete'} and now >= end:
         return 'pro_trial_payment_failed' if now <= end + 7*DAY else None
-    if raw != 'trialing' or now >= end or info.get('cancelAtPeriodEnd'):
+    if raw != 'trialing' or now >= end or info.get('cancelAtPeriodEnd') or (info.get('accessEndsAt') and int(info['accessEndsAt']) <= end):
         return None
     remaining = end - now
     if remaining <= DAY + 12*3600:
