@@ -69,6 +69,7 @@ export default function MetaAdsInsightsPanel({
   isActive = false,
   selectedDateRange = "LAST_30_DAYS",
   onDateRangeChange,
+  onConnectionChanged,
 }) {
   const [status, setStatus] = useState(null);
   const [accounts, setAccounts] = useState([]);
@@ -374,6 +375,7 @@ export default function MetaAdsInsightsPanel({
     setSuccess("");
     try {
       await disconnectMetaAds();
+      await onConnectionChanged?.();
       setAccounts([]);
       setCreatives([]);
       await loadStatus({ quiet: true });

@@ -172,3 +172,8 @@
   font-weight: 650;
   line-height: 1.65;
 }
+
+
+.adgen-preview-trial { margin-top: 20px; padding-top: 16px; border-top: 1px solid rgba(79, 70, 229, .16); }
+.adgen-preview-trial .adgen-marketing-button { width: 100%; text-align: center; }
+.adgen-preview-trial p { font-size: 12px; line-height: 1.6; margin-top: 10px; color: #475569; }

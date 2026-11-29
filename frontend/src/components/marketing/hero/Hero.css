@@ -249,3 +249,10 @@
     animation: none;
   }
 }
+
+
+.adgen-marketing-hero-description-small.adgen-trial-disclosure,
+.adgen-marketing-hero-description-small.adgen-free-disclosure {
+  max-width: 760px; margin: 16px auto 0; font-size: 13px; line-height: 1.65;
+}
+.adgen-marketing-hero-description-small.adgen-trial-disclosure { color: #475569; }

@@ -19,7 +19,6 @@ const plans = [
       "1 lifetime video credit",
       "No credit card required",
     ],
-    featured: true,
     badge: "Start free",
   },
   {
@@ -27,14 +26,16 @@ const plans = [
     price: "$79.99",
     suffix: "/mo",
     text:
-      "For active advertisers ready to connect creation with real campaign performance.",
+      "Connect both ad platforms, identify campaign opportunities, and guide future creative with qualified performance data.",
     features: [
       "100 image generations",
       "14 video credits",
       "20 Optimizer runs",
-      "Performance & Campaign Intelligence",
+      "Campaign Intelligence and Performance Intelligence",
+      "Unified Reporting",
     ],
-    badge: "Most popular",
+    featured: true,
+    badge: "Recommended",
   },
   {
     name: "Business",
@@ -53,7 +54,7 @@ const plans = [
   },
 ];
 
-export default function PricingPreview() {
+export default function PricingPreview({ showTrial = false, onStartTrial }) {
   return (
     <Section
       size="lg"
@@ -62,9 +63,9 @@ export default function PricingPreview() {
     >
       <SectionHeader
         align="center"
-        eyebrow="Start free"
-        title="Start free. Unlock campaign learning when your workflow is ready."
-        description="Free gives you a simple way to create. Pro and Business add Performance Intelligence, Google Ads integration, and higher production limits."
+        eyebrow="Plans for better advertising"
+        title="Discover what your campaigns can teach you."
+        description="Start with creative generation. Starter adds one advertising platform and 3 Campaign Intelligence analyses per billing cycle. Pro and Business connect both platforms and unlock Performance Intelligence and Unified Reporting."
       />
 
       <Stagger
@@ -85,7 +86,7 @@ export default function PricingPreview() {
             >
               {plan.badge && (
                 <div className="adgen-plan-badge">
-                  {plan.badge}
+                  {plan.name === "Pro" && showTrial ? "10-day free trial" : plan.badge}
                 </div>
               )}
 
@@ -103,13 +104,22 @@ export default function PricingPreview() {
                   <li key={feature}>{feature}</li>
                 ))}
               </ul>
+              {plan.name === "Pro" && showTrial && (
+                <div className="adgen-preview-trial">
+                  <MarketingButton size="lg" onClick={onStartTrial}>
+                    Start 10-Day Pro Trial
+                  </MarketingButton>
+                  <p>Eligible new subscribers only. Card required. $0 subscription charge today, then $79.99/month plus applicable tax unless canceled before the trial ends.</p>
+                  <p>Trial includes 5 images, 1 video credit, 3 Optimizer runs, 10 campaign analyses, 1 Brand Kit and 2 GB storage. Paid limits above unlock after successful payment.</p>
+                </div>
+              )}
             </article>
           </TiltCard>
         ))}
       </Stagger>
 
       <div className="adgen-pricing-actions">
-        <MarketingButton href="/subscribe" size="lg">
+        <MarketingButton href="/subscribe" size="lg" variant={showTrial ? "secondary" : "primary"}>
           Start free
         </MarketingButton>
 

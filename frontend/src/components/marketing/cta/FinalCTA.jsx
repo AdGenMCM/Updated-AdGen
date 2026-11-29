@@ -6,7 +6,7 @@ import MarketingButton from "../actions/MarketingButton";
 
 import { trackEvent } from "../../../analytics/tracking";
 
-export default function FinalCTA() {
+export default function FinalCTA({ showTrial = false, onStartTrial }) {
   return (
     <Section
       size="xl"
@@ -15,13 +15,13 @@ export default function FinalCTA() {
       className="adgen-final-cta"
     >
       <p className="adgen-final-eyebrow">
-        Bring the full creative cycle together
+        Create. Analyze. Improve.
       </p>
 
-      <h2>Create, measure, and improve without rebuilding your workflow.</h2>
+      <h2>Your next campaign starts with what you have already learned.</h2>
 
       <p className="adgen-final-copy">
-        Bring your brand, image and video generation, campaign reporting, Campaign Intelligence, and Performance Intelligence into one connected platform.
+        Find campaign improvement opportunities, understand the patterns behind your strongest creative, and put that knowledge to work in your next image or video ad.
       </p>
 
       <div className="adgen-final-proof">
@@ -42,8 +42,14 @@ export default function FinalCTA() {
       </div>
 
       <div className="adgen-final-actions">
+        {showTrial && (
+          <MarketingButton size="lg" onClick={onStartTrial}>
+            Start 10-Day Pro Trial
+          </MarketingButton>
+        )}
         <MarketingButton
           href="/subscribe"
+          variant={showTrial ? "secondary" : "primary"}
           size="lg"
           onClick={() =>
             trackEvent("start_free_click", {
@@ -51,13 +57,18 @@ export default function FinalCTA() {
             })
           }
         >
-          Start creating
+          Start free
         </MarketingButton>
 
         <MarketingButton href="/platform" size="lg" variant="secondary">
           Explore the platform
         </MarketingButton>
       </div>
+      {showTrial && (
+        <p className="adgen-final-trial-note">
+          Eligible new subscribers only. Card required. $0 subscription charge today, then $79.99/month plus applicable tax unless canceled before the trial ends.
+        </p>
+      )}
     </Section>
   );
 }

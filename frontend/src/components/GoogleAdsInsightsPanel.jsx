@@ -67,6 +67,7 @@ export default function GoogleAdsInsightsPanel({
   isActive = false,
   selectedDateRange = "LAST_30_DAYS",
   onDateRangeChange,
+  onConnectionChanged,
 }) {
   const [status, setStatus] = useState(null);
   const [customers, setCustomers] = useState([]);
@@ -412,6 +413,7 @@ export default function GoogleAdsInsightsPanel({
     setError("");
     try {
       await disconnectGoogleAds();
+      await onConnectionChanged?.();
       setAssets([]);
       setCustomers([]);
       await loadStatus();

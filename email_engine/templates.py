@@ -423,7 +423,7 @@ def _campaign_template(
     name = first_name or "there"
     plan_name = {
         "free": "Free",
-        "trial_monthly": "Trial",
+        "trial_monthly": "Basic",
         "starter_monthly": "Starter",
         "pro_monthly": "Pro",
         "business_monthly": "Business",
@@ -659,10 +659,10 @@ def _campaign_template(
             accent=AMBER,
         ),
         "trial_upgrade": LifecycleTemplate(
-            subject="Continue your ADGen workflow after the Trial",
+            subject="Continue your ADGen workflow beyond Basic",
             preview="Choose the plan that matches how you want to create.",
             eyebrow="Continue creating",
-            heading="Your Trial showed you what the workspace can do.",
+            heading="Build on what you can do with Basic.",
             intro=body,
             detail=(
                 "Choose a paid plan to keep your creative library moving with recurring monthly "

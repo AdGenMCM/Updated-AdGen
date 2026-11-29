@@ -1,3 +1,5 @@
+import useTrialClock from "../hooks/useTrialClock";
+import { planAccess, trialEndLabel, trialRemainingLabel } from "../utils/planAccess";
 import "./Dashboard.css";
 import SectionTitle from "../components/ui/SectionTitle";
 import StatCard from "../components/ui/StatCard";
@@ -71,22 +73,9 @@ export default function Dashboard() {
   const purchasedImages = usage?.purchasedRemaining ?? 0;
   const purchasedVideos = videoUsage?.purchasedRemaining ?? 0;
 
-  const stripeStatus = String(
-    stripe?.status || ""
-  ).toLowerCase();
-
-  const hasConfirmedStripePlan =
-    Boolean(stripe?.tier) &&
-    (
-      stripeStatus === "active" ||
-      stripeStatus === "trialing" ||
-      stripeStatus === "past_due"
-    );
-
-  const effectiveTier =
-    (hasConfirmedStripePlan ? stripe.tier : null) ||
-    userDoc?.tier ||
-    "free";
+  const trialClock = useTrialClock(stripe);
+  const access = planAccess({ ...userDoc, stripe }, trialClock);
+  const effectiveTier = access.tier;
 
   const isFreePlan =
     !isAdmin &&
@@ -171,13 +160,14 @@ export default function Dashboard() {
         />
       </section>
 
+      {access.trialing && <section className="dashboard-trial-note"><strong>Pro free trial · {trialRemainingLabel(stripe?.trialEnd, trialClock)} · Ends {trialEndLabel(stripe?.trialEnd)}</strong><p>{stripe?.cancelAtPeriodEnd ? "Your trial is scheduled to end without renewal." : "Connect Google or Meta Ads and run your first Campaign Intelligence analysis. Your subscription renews at $79.99/month plus applicable tax unless canceled before the trial ends."}</p><a href="/insights">Open Insights</a> · <a href="/account">Manage trial</a></section>}
       <div className="dashboard-top">
         <div className="dashboard-stats">
           <StatCard
             to="/account"
             label="Image Usage"
             value={`${imageUsed} / ${imageCap}`}
-            description={purchasedImages > 0 ? `Monthly credits used · +${purchasedImages} purchased` : "Monthly image credits used"}
+            description={purchasedImages > 0 ? `Monthly credits used · +${purchasedImages} purchased` : access.trialing ? "Trial image credits used" : "Monthly image credits used"}
             icon={<Image size={20} />}
           />
 
@@ -189,7 +179,7 @@ export default function Dashboard() {
               videoCap > 0
                 ? isFreePlan
                   ? purchasedVideos > 0 ? `Complimentary credit · +${purchasedVideos} purchased` : "Complimentary lifetime video credit"
-                  : purchasedVideos > 0 ? `Monthly credits used · +${purchasedVideos} purchased` : "Monthly video credits used"
+                  : purchasedVideos > 0 ? `Monthly credits used · +${purchasedVideos} purchased` : access.trialing ? "Trial video credits used" : "Monthly video credits used"
                 : "Upgrade to unlock video"
             }
             icon={<Video size={20} />}

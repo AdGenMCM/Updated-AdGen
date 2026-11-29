@@ -1,3 +1,4 @@
+import { planAccess } from "./utils/planAccess";
 import React, { useEffect, useState } from "react";
 import { Navigate, useLocation, Outlet } from "react-router-dom";
 import { useAuth } from "./AuthProvider";
@@ -53,11 +54,18 @@ export default function PaidRoute() {
   useEffect(() => {
     if (!currentUser) return;
     const ref = doc(db, "users", currentUser.uid);
+    let timer;
     const unsub = onSnapshot(ref, (snap) => {
-      const s = snap.data()?.stripe?.status ?? "inactive";
-      setStatus(s);
+      window.clearTimeout(timer);
+      const data = snap.data();
+      const update = () => {
+        const access = planAccess(data);
+        setStatus(access.tier === "free" ? "free" : access.status);
+        if (access.trialing) timer = window.setTimeout(update, Math.min(2147483647, Math.max(0, Number(data.stripe.trialEnd) * 1000 - Date.now() + 100)));
+      };
+      update();
     });
-    return () => unsub && unsub();
+    return () => { window.clearTimeout(timer); unsub(); };
   }, [currentUser]);
 
   if (!currentUser) {
@@ -75,7 +83,7 @@ export default function PaidRoute() {
 
   const allowed = status === "active" || status === "trialing";
   if (!allowed) {
-    return <Navigate to="/subscribe" replace state={{ from: location }} />;
+    return <Navigate to={status === "free" ? "/subscribe?upgrade=1" : "/subscribe"} replace state={{ from: location }} />;
   }
 
   return <Outlet />;

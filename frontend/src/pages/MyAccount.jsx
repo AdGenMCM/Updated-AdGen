@@ -1,3 +1,5 @@
+import useTrialClock from "../hooks/useTrialClock";
+import { planAccess, trialEndLabel, trialRemainingLabel } from "../utils/planAccess";
 import React, { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
@@ -77,6 +79,8 @@ export default function MyAccount() {
   const navigate = useNavigate();
   const location = useLocation();
   const { currentUser, stripe, userDoc } = useAuth();
+  const trialClock = useTrialClock(stripe);
+  const trialLive = planAccess({ ...userDoc, stripe }, trialClock).trialing;
 
   const [activeSection, setActiveSection] = useState(SECTION_IDS.account);
   const [loadingPortal, setLoadingPortal] = useState(false);
@@ -95,6 +99,7 @@ export default function MyAccount() {
   const [dismissing, setDismissing] = useState(false);
   const [billingSyncing, setBillingSyncing] = useState(false);
   const [accountAccess, setAccountAccess] = useState(null);
+  const [entitlements, setEntitlements] = useState(null);
   const [creditPacksOpen, setCreditPacksOpen] = useState(false);
 
   const apiBase = (process.env.REACT_APP_API_BASE_URL || "").trim();
@@ -102,7 +107,7 @@ export default function MyAccount() {
   const tierLabels = useMemo(
     () => ({
       free: "Free",
-      trial_monthly: "Trial",
+      trial_monthly: "Basic",
       early_access: "Early Access",
       starter_monthly: "Starter",
       pro_monthly: "Pro",
@@ -136,15 +141,29 @@ export default function MyAccount() {
   const formatBillingPeriod = (data) => {
     if (!data) return "—";
 
+    if (data.periodSource === "pro_trial") {
+      const start = data.periodStart || stripe?.trialStart;
+      const end = data.periodEnd || stripe?.trialEnd;
+      return start && end
+        ? `${formatUnixDate(start)} – ${formatUnixDate(end)}`
+        : end ? `Trial ends ${formatUnixDate(end)}` : "—";
+    }
+
     if (data.periodSource === "stripe" && data.periodStart && data.periodEnd) {
       return `${formatUnixDate(data.periodStart)} – ${formatUnixDate(data.periodEnd)}`;
     }
 
+    if (String(data.month || "").startsWith("pro_trial:")) return "—";
     return data.month || "—";
   };
 
   const formatResetText = (data) => {
     if (!data) return "Usage reset date unavailable";
+
+    if (data.periodSource === "pro_trial") {
+      const end = data.periodEnd || stripe?.trialEnd;
+      return end ? `Trial ends ${formatUnixDate(end)}` : "Trial allowance";
+    }
 
     if (data.periodSource === "stripe" && data.periodEnd) {
       return `Resets ${formatUnixDate(data.periodEnd)}`;
@@ -288,6 +307,7 @@ export default function MyAccount() {
         );
       }
 
+      setEntitlements(data);
       setOptimizerUsage(data?.usage?.optimizerRuns || null);
 
       if (data?.usage?.storage) {
@@ -339,7 +359,7 @@ export default function MyAccount() {
 
     refreshUsage();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentUser?.uid]);
+  }, [currentUser?.uid, stripe?.status, stripe?.tier, stripe?.trialPaid, stripe?.trialEnd, trialLive]);
 
   useEffect(() => {
     if (!currentUser?.uid) return;
@@ -414,14 +434,15 @@ export default function MyAccount() {
   // Use the backend's canonical workspace tier/status for display. This keeps
   // Free users correctly shown as Free + Active instead of treating the
   // absence of a Stripe subscription as an inactive ADGen account.
-  const tier = accountAccess?.tier ?? stripe?.tier ?? "—";
+  const access = planAccess({ ...userDoc, stripe }, trialClock);
+  const tier = stripe?.isProTrial || access.trialing ? access.tier : accountAccess?.tier ?? access.tier;
   const status = String(
-    accountAccess?.status ?? stripe?.status ?? "inactive"
+    stripe?.isProTrial || access.trialing ? access.status : accountAccess?.status ?? access.status
   ).toLowerCase();
   const requestedTier = (stripe?.requestedTier || "").trim();
   const hasRequestedTier = Boolean(requestedTier);
   const requestedLabel = tierLabels[requestedTier] || requestedTier;
-  const currentLabel = tierLabels[tier] || tier;
+  const currentLabel = access.trialing ? "Pro Trial" : tierLabels[tier] || tier;
   const statusLabel = statusLabels[status] || status;
   const hasWorkspaceAccess =
     status === "active" ||
@@ -759,18 +780,48 @@ export default function MyAccount() {
                 </div>
               </div>
 
+              {access.trialing && (
+                <div className="acct-v2-trial-note acct-v2-trial-active">
+                  <div className="acct-v2-trial-heading">
+                    <span className="acct-v2-trial-icon" aria-hidden="true"><Sparkles size={19} /></span>
+                    <div>
+                      <h3>10-day Pro free trial</h3>
+                      <p className="acct-v2-trial-countdown">{trialRemainingLabel(stripe?.trialEnd, trialClock)} · Ends {trialEndLabel(stripe?.trialEnd)}</p>
+                    </div>
+                  </div>
+                  <p>{stripe?.cancelAtPeriodEnd ? "Your trial is scheduled to end without a subscription charge. Your workspace will return to Free." : "Your card will automatically be charged $79.99/month plus applicable tax after the trial ends unless you cancel beforehand. Full paid Pro limits unlock after successful payment."}</p>
+                  <p><strong>Trial allowances:</strong> 5 images, 1 video credit, 3 Optimizer runs, 10 campaign analyses, 1 Brand Kit and 2 GB storage.</p>
+                  <button type="button" className="acct-v2-secondary" onClick={openBillingPortal} disabled={loadingPortal}>Manage or cancel trial <ArrowRight size={15} /></button>
+                </div>
+              )}
+              {stripe?.isProTrial && !stripe?.trialPaid && !access.trialing && ["active", "past_due", "incomplete", "unpaid"].includes(stripe?.rawStatus) && (
+                <div className="acct-v2-trial-note">
+                  <h3>Trial ended</h3>
+                  <p>Your trial has ended. Paid access requires successful payment.</p>
+                  <button type="button" className="acct-v2-secondary" onClick={openBillingPortal} disabled={loadingPortal}>Manage payment</button>
+                </div>
+              )}
+              {entitlements?.usage?.campaignAnalyses?.cap != null && (
+                <div className="acct-v2-trial-note acct-v2-analysis-note">
+                  <span>Campaign analyses remaining</span>
+                  <strong>{entitlements.usage.campaignAnalyses.remaining} / {entitlements.usage.campaignAnalyses.cap}</strong>
+                  <p>{access.trialing ? "For this trial" : "This billing cycle"}</p>
+                </div>
+              )}
               <div className="acct-v2-detail-list">
                 <div>
                   <span>Billing period</span>
-                  <strong>{formatBillingPeriod(usage)}</strong>
+                  <strong>{formatBillingPeriod(access.trialing ? {
+                    periodSource: "pro_trial",
+                    periodStart: stripe?.trialStart,
+                    periodEnd: stripe?.trialEnd,
+                  } : usage)}</strong>
                 </div>
 
                 <div>
-                  <span>Renewal or reset date</span>
+                  <span>{access.trialing ? "Trial ends" : "Renewal or reset date"}</span>
                   <strong>
-                    {usage?.periodEnd
-                      ? formatUnixDate(usage.periodEnd)
-                      : "—"}
+                    {formatUnixDate(access.trialing ? stripe?.trialEnd : usage?.periodEnd)}
                   </strong>
                 </div>
               </div>
@@ -819,8 +870,9 @@ export default function MyAccount() {
                 <div>
                   <h3>Secure billing portal</h3>
                   <p>
-                    Update your payment method, view invoices, or change your
-                    subscription securely.
+                    {access.trialing
+                      ? "Update your payment method, view invoices, or cancel your trial securely."
+                      : "Update your payment method, view invoices, or change your subscription securely."}
                   </p>
                 </div>
               </div>

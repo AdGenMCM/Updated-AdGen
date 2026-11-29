@@ -453,3 +453,6 @@ color:var(--ag-muted);
     gap: 12px;
   }
 }
+
+.dashboard-trial-note { margin: 0 0 18px; padding: 16px; border: 1px solid currentColor; border-radius: 12px; font-size: .9rem; line-height: 1.5; }
+.dashboard-trial-note a { color: inherit; text-decoration: underline; }

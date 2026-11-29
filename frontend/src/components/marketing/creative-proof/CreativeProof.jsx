@@ -48,7 +48,7 @@ export default function CreativeProof() {
     <section className="home-creative-proof" aria-labelledby="home-creative-proof-title">
       <div className="home-creative-proof-heading">
         <p className="home-creative-proof-eyebrow">CREATED WITH ADGEN</p>
-        <h2 id="home-creative-proof-title">See what you can create.</h2>
+        <h2 id="home-creative-proof-title">Create ads built for your next campaign.</h2>
         <p>
           From campaign-ready ads to branded product visuals and custom creative
           concepts—all generated inside the same connected workspace.

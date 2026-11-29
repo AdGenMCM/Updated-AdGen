@@ -58,6 +58,7 @@ export default function Insights() {
 
   const canUsePerformanceFeatures = useMemo(() => {
     if (me.isAdmin) return true;
+    if (!["active", "trialing"].includes(me.status)) return false;
 
     const tier = String(me.tier || "").toLowerCase();
     return [
@@ -68,6 +69,8 @@ export default function Insights() {
     ].includes(tier);
   }, [me]);
 
+  const canUseCampaignFeatures = canUsePerformanceFeatures || (["active", "trialing"].includes(me.status) && ["starter", "starter_monthly"].includes(String(me.tier || "").toLowerCase()));
+
   const currentPlanLabel = useMemo(() => {
     const tier = String(me.tier || "").toLowerCase();
 
@@ -75,7 +78,7 @@ export default function Insights() {
     if (tier.includes("business")) return "Business";
     if (tier.includes("pro")) return "Pro";
     if (tier.includes("starter")) return "Starter";
-    if (tier.includes("trial")) return "Trial";
+    if (tier.includes("trial")) return "Basic";
     if (tier.includes("free")) return "Free";
     return "Current";
   }, [me]);
@@ -111,6 +114,9 @@ export default function Insights() {
           };
 
       setMe(nextMe);
+      if (["starter", "starter_monthly"].includes(String(nextMe.tier || "").toLowerCase()) && !nextMe.isAdmin) {
+        setActiveSource((source) => source === "intelligence" ? "campaign-intelligence" : source);
+      }
 
       const nextTier = String(nextMe.tier || "").toLowerCase();
       const hasAccess =
@@ -268,6 +274,7 @@ export default function Insights() {
     title,
     description,
     benefits,
+    minimumPlan = "Pro",
   }) => (
     <div className="ins-proGate">
       <div className="ins-proGateHero">
@@ -276,7 +283,7 @@ export default function Insights() {
           <h3>{title}</h3>
           <p>{description}</p>
         </div>
-        <span className="ins-proGateBadge">Pro & Business</span>
+        <span className="ins-proGateBadge">{minimumPlan === "Starter" ? "Starter & above" : "Pro & Business"}</span>
       </div>
 
       <div className="ins-proGateBody">
@@ -293,21 +300,20 @@ export default function Insights() {
           <span>Your plan</span>
           <strong>{currentPlanLabel}</strong>
           <p>
-            Upgrade to unlock performance tracking, connected ad data, and
-            learning that improves future image and video generations.
+            {minimumPlan === "Starter" ? "Upgrade to Starter to connect advertising accounts and analyze campaigns." : "Upgrade to unlock performance tracking and learning that improves future image and video generations."}
           </p>
           <Button
             type="button"
             onClick={() => (window.location.href = "/account")}
           >
-            Upgrade to Pro
+            Upgrade to {minimumPlan}
           </Button>
         </div>
       </div>
 
       <div className="ins-proGateNote">
         You can continue generating and saving creatives on your current plan.
-        Performance learning begins after Pro or Business access is activated.
+        {minimumPlan === "Starter" ? "Campaign analysis begins after Starter or higher access is activated." : "Performance learning begins after Pro or Business access is activated."}
       </div>
     </div>
   );
@@ -433,17 +439,17 @@ export default function Insights() {
             <span className="ins-sourceTabCopy">
               <strong>Campaign Intelligence</strong>
               <small>
-                {canUsePerformanceFeatures
+                {canUseCampaignFeatures
                   ? "What deserves attention now"
-                  : "Available on Pro & Business"}
+                  : "Available on Starter & above"}
               </small>
             </span>
             <span
               className={`ins-sourceTabStatus ${
-                canUsePerformanceFeatures ? "intelligence" : "locked"
+                canUseCampaignFeatures ? "intelligence" : "locked"
               }`}
             >
-              {canUsePerformanceFeatures ? "Briefing" : "Pro"}
+              {canUseCampaignFeatures ? "Briefing" : "Starter+"}
             </span>
           </button>
 
@@ -487,17 +493,17 @@ export default function Insights() {
             <span className="ins-sourceTabCopy">
               <strong>Google Ads</strong>
               <small>
-                {canUsePerformanceFeatures
+                {canUseCampaignFeatures
                   ? "Campaign and creative intelligence"
-                  : "Available on Pro & Business"}
+                  : "Available on Starter & above"}
               </small>
             </span>
             <span
               className={`ins-sourceTabStatus ${
-                canUsePerformanceFeatures ? "available" : "locked"
+                canUseCampaignFeatures ? "available" : "locked"
               }`}
             >
-              {canUsePerformanceFeatures ? "Open" : "Pro"}
+              {canUseCampaignFeatures ? "Open" : "Starter+"}
             </span>
           </button>
 
@@ -513,9 +519,9 @@ export default function Insights() {
             <span className="ins-sourceTabIcon meta">M</span>
             <span className="ins-sourceTabCopy">
               <strong>Meta Ads</strong>
-              <small>{canUsePerformanceFeatures ? "Campaign account connection" : "Available on Pro & Business"}</small>
+              <small>{canUseCampaignFeatures ? "Campaign account connection" : "Available on Starter & above"}</small>
             </span>
-            <span className={`ins-sourceTabStatus ${canUsePerformanceFeatures ? "available" : "locked"}`}>{canUsePerformanceFeatures ? "Open" : "Pro"}</span>
+            <span className={`ins-sourceTabStatus ${canUseCampaignFeatures ? "available" : "locked"}`}>{canUseCampaignFeatures ? "Open" : "Starter+"}</span>
           </button>
         </div>
 
@@ -543,10 +549,11 @@ export default function Insights() {
 
           {activeSource === "campaign-intelligence" && (
             <div className="ins-sourceDetailInner ins-intelligenceDetail">
-              {canUsePerformanceFeatures ? (
+              {canUseCampaignFeatures ? (
                 <CampaignIntelligencePanel dateRange={campaignDateRange} />
               ) : (
                 renderLockedFeature({
+                  minimumPlan: "Starter",
                   eyebrow: "Campaign Intelligence",
                   title: "Know what deserves attention before opening the ad platform",
                   description:
@@ -622,7 +629,7 @@ export default function Insights() {
 
           {activeSource === "google" && (
             <div className="ins-sourceDetailInner">
-              {canUsePerformanceFeatures ? (
+              {canUseCampaignFeatures ? (
                 <GoogleAdsInsightsPanel
                   isActive={activeSource === "google"}
                   selectedDateRange={campaignDateRange}
@@ -630,15 +637,16 @@ export default function Insights() {
                 />
               ) : (
                 renderLockedFeature({
+                  minimumPlan: "Starter",
                   eyebrow: "Google Ads Integration",
                   title: "Connect campaign results directly to ADGen",
                   description:
-                    "Pro and Business users can sync Google Ads campaign and creative performance into the same intelligence system.",
+                    "Starter, Pro and Business users can sync Google Ads campaign and creative performance into the same intelligence system.",
                   benefits: [
                     "Import campaign delivery, clicks, spend, and conversions.",
                     "Review campaign and creative performance inside Insights.",
                     "Reduce manual data entry for active campaigns.",
-                    "Use real advertising results to strengthen Creative Intelligence.",
+                    "Review connected campaign results in Campaign Intelligence.",
                   ],
                 })
               )}
@@ -647,7 +655,7 @@ export default function Insights() {
 
           {activeSource === "meta" && (
             <div className="ins-sourceDetailInner">
-              {canUsePerformanceFeatures ? (
+              {canUseCampaignFeatures ? (
                 <MetaAdsInsightsPanel
                   isActive={activeSource === "meta"}
                   selectedDateRange={campaignDateRange}
@@ -655,15 +663,16 @@ export default function Insights() {
                 />
               ) : (
                 renderLockedFeature({
+                  minimumPlan: "Starter",
                   eyebrow: "Meta Ads Integration",
                   title: "Connect Meta campaign results directly to ADGen",
                   description:
-                    "Pro and Business users can connect a Meta advertiser account before campaign and creative performance syncing is enabled.",
+                    "Starter, Pro and Business users can connect a Meta advertiser account before campaign and creative performance syncing is enabled.",
                   benefits: [
                     "Connect Meta using secure, read-only advertising access.",
                     "Choose the advertiser account ADGen should analyze.",
                     "Prepare campaign and creative performance for Insights.",
-                    "Use Meta results to strengthen Performance Intelligence.",
+                    "Review connected Meta results in Campaign Intelligence.",
                   ],
                 })
               )}

@@ -1,7 +1,7 @@
 from fastapi import Header, HTTPException
 
 from auth_helpers import get_bearer_token, get_db, verify_firebase_token
-from entitlements import require_pro_or_business
+from entitlements import require_campaign_access
 from usage_caps import get_tier_and_status
 
 
@@ -28,9 +28,9 @@ def require_campaign_intelligence_user(
         if status not in {"active", "trialing"}:
             raise HTTPException(
                 status_code=402,
-                detail="An active Pro or Business subscription is required for Campaign Intelligence.",
+                detail="An active Starter, Pro or Business subscription is required for Campaign Intelligence.",
             )
-        require_pro_or_business(tier)
+        require_campaign_access(tier)
 
     return {
         "uid": uid,

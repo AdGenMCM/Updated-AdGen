@@ -1,3 +1,4 @@
+import { planAccess } from "./utils/planAccess";
 import React, { useEffect, useState } from "react";
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { doc, getFirestore, onSnapshot } from "firebase/firestore";
@@ -75,10 +76,7 @@ export default function ProtectedRoute() {
       userRef,
       (snapshot) => {
         const data = snapshot.data() || {};
-        const nextStatus =
-          data?.stripe?.status ||
-          data?.subscriptionStatus ||
-          "inactive";
+        const nextStatus = planAccess(data).status;
 
         setSubscriptionStatus(nextStatus);
       },

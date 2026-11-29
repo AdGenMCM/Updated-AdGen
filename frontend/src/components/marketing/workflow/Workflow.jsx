@@ -29,16 +29,16 @@ const steps = [
   {
     number: "04",
     title: "Learn",
-    label: "Campaign Intelligence finds what deserves attention",
+    label: "Campaign Intelligence: understand what is working",
     description:
-      "Connect Google Ads and Meta to identify campaign-level issues, opportunities, positive trends, budget constraints, creative fatigue, and performance changes.",
+      "Analyze connected campaigns to identify budget constraints, delivery issues, creative fatigue, positive trends, and other opportunities.",
   },
   {
     number: "05",
     title: "Improve",
-    label: "Act on clear, evidence-backed recommendations",
+    label: "Performance Intelligence: apply what you learn",
     description:
-      "Review prioritized findings, understand why they matter, and use Performance Intelligence, the Optimizer, or generation tools to improve what comes next.",
+      "Review prioritized findings and use qualified performance patterns, the Optimizer, or generation tools to guide your next creative.",
   },
 ];
 
@@ -48,8 +48,8 @@ export default function Workflow() {
       <SectionHeader
         align="center"
         eyebrow="A better creative process"
-        title="A complete path from campaign direction to continuous improvement."
-        description="Define the campaign, create the assets, measure the results, and use what worked to guide the next generation."
+        title="From campaign insights to better creative."
+        description="Define your campaign, create and refine assets, identify opportunities, and use qualified performance data to guide what you create next."
       />
 
       <div className="adgen-workflow">

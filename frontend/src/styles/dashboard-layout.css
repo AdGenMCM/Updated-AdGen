@@ -903,3 +903,97 @@
     min-height: 40px;
   }
 }
+
+/* Trial countdown: consistent with the dark workspace usage card. */
+.dash-trial-note {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  margin: -4px 0 12px;
+  padding: 9px 10px;
+  border: 1px solid rgba(167, 139, 250, 0.18);
+  border-radius: 12px;
+  background: rgba(124, 58, 237, 0.08);
+  font-size: 11px;
+  line-height: 1.45;
+}
+.dash-trial-note strong { color: #c4b5fd; font-size: 12px; font-weight: 800; }
+.dash-trial-note > span { color: #94a3b8; }
+.dash-trial-note a {
+  justify-self: start;
+  color: #c4b5fd;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.dash-trial-note a:hover { color: #e9d5ff; }
+.dash-trial-note a:focus-visible { outline: 2px solid #a78bfa; outline-offset: 3px; border-radius: 3px; }
+/* Compact trial usage card: preserve navigation space without hiding usage. */
+.dash-sidebar-card:has(.dash-trial-note) {
+  padding: 11px 12px;
+  margin-top: 8px;
+  border-radius: 16px;
+}
+.dash-sidebar-card:has(.dash-trial-note) .dash-sidebar-card-head {
+  margin-bottom: 9px;
+}
+.dash-sidebar-card:has(.dash-trial-note) .dash-trial-note {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 6px;
+  row-gap: 2px;
+  margin: 0 0 9px;
+  padding: 6px 7px;
+  border-radius: 9px;
+  line-height: 1.3;
+}
+.dash-trial-note strong { grid-column: 1; grid-row: 1; font-size: 11px; }
+.dash-trial-note > span { grid-column: 1 / -1; grid-row: 2; font-size: 10px; }
+.dash-trial-note a { grid-column: 2; grid-row: 1; font-size: 10px; white-space: nowrap; }
+.dash-sidebar-card:has(.dash-trial-note) .dash-usage-group-with-icon {
+  grid-template-columns: 26px minmax(0, 1fr);
+  gap: 8px;
+}
+.dash-sidebar-card:has(.dash-trial-note) .dash-usage-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+}
+.dash-sidebar-card:has(.dash-trial-note) .dash-usage-icon svg {
+  width: 14px;
+  height: 14px;
+}
+.dash-sidebar-card:has(.dash-trial-note) .dash-usage-group + .dash-usage-group {
+  margin-top: 7px;
+  margin-bottom: 0;
+}
+.dash-sidebar-card:has(.dash-trial-note) .dash-usage-bar {
+  height: 4px;
+  margin-top: 4px;
+}
+.dash-sidebar-card:has(.dash-trial-note) .dash-buy-credits-btn {
+  margin-top: 10px;
+  min-height: 34px;
+  border-radius: 9px;
+}
+.dash-sidebar-card:has(.dash-trial-note) .dash-purchased-wallet {
+  margin-top: 9px;
+  padding-top: 8px;
+}
+/* Give reclaimed height to the scrollable navigation, not the spacer. */
+.dash-sidebar:has(.dash-trial-note) .dash-nav {
+  flex: 1 1 auto;
+  align-content: start;
+}
+.dash-sidebar:has(.dash-trial-note) .dash-sidebar-spacer {
+  flex: 0 0 6px;
+  min-height: 6px;
+}
+@media (max-height: 650px) {
+  .dash-sidebar:has(.dash-trial-note) { overflow-y: auto; }
+  .dash-sidebar:has(.dash-trial-note) .dash-nav { min-height: 110px; }
+  .dash-sidebar:has(.dash-trial-note) .dash-sidebar-head,
+  .dash-sidebar:has(.dash-trial-note) .dash-new-button,
+  .dash-sidebar:has(.dash-trial-note) .dash-nav-section-label { flex-shrink: 0; }
+}
+

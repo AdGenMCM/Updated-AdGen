@@ -5,6 +5,7 @@ from typing import Any
 from google.cloud import firestore as gc_firestore
 
 from auth_helpers import get_db
+from integrations.platform_policy import save_authorized_connection
 from .security import encrypt_secret, decrypt_secret
 
 
@@ -48,25 +49,22 @@ def save_connection(
 
     now = int(time.time())
     expires_at = now + int(expires_in) if expires_in and int(expires_in) > 0 else None
-    existing = connection_ref(uid).get().to_dict() or {}
-
-    connection_ref(uid).set(
-        {
-            "uid": uid,
-            "status": "connected",
-            "accessTokenEncrypted": encrypt_secret(access_token),
-            "tokenExpiresAt": expires_at,
-            "scope": scope,
-            "metaUserId": meta_user_id,
-            "metaName": meta_name,
-            "metaEmail": meta_email,
-            "selectedAdAccountId": existing.get("selectedAdAccountId"),
-            "selectedAdAccountName": existing.get("selectedAdAccountName"),
-            "connectedAt": existing.get("connectedAt") or now,
-            "updatedAt": now,
-        },
-        merge=True,
-    )
+    def payload(existing):
+        return {
+                "uid": uid,
+                "status": "connected",
+                "accessTokenEncrypted": encrypt_secret(access_token),
+                "tokenExpiresAt": expires_at,
+                "scope": scope,
+                "metaUserId": meta_user_id,
+                "metaName": meta_name,
+                "metaEmail": meta_email,
+                "selectedAdAccountId": existing.get("selectedAdAccountId"),
+                "selectedAdAccountName": existing.get("selectedAdAccountName"),
+                "connectedAt": existing.get("connectedAt") or now,
+                "updatedAt": now,
+        }
+    save_authorized_connection(uid, "meta_ads", payload)
 
 
 def disconnect(uid: str) -> None:

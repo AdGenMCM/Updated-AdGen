@@ -1,3 +1,4 @@
+import { planAccess } from "./utils/planAccess";
 // src/AuthForm.js
 import "./AuthForm.css";
 import React, { useState } from "react";
@@ -200,10 +201,7 @@ const getFriendlyEmailAuthError = (error) => {
       ]);
 
       const userData = userSnapshot.exists() ? userSnapshot.data() : {};
-      const subscriptionStatus =
-        userData?.stripe?.status ||
-        userData?.subscriptionStatus ||
-        "inactive";
+      const subscriptionStatus = planAccess(userData).status;
 
       const isAdmin = tokenResult?.claims?.role === "admin";
 
@@ -214,7 +212,7 @@ const getFriendlyEmailAuthError = (error) => {
         subscriptionStatus === "past_due";
 
       if (!hasWorkspaceAccess) {
-        navigate("/subscribe", {
+        navigate(from?.pathname === "/subscribe" ? `/subscribe${from.search || ""}` : "/subscribe", {
           replace: true,
           state: {
             notice: "choose_plan",
@@ -234,7 +232,7 @@ const getFriendlyEmailAuthError = (error) => {
     } catch (error) {
       console.error("Unable to resolve post-auth destination:", error);
 
-      navigate("/subscribe", {
+      navigate(from?.pathname === "/subscribe" ? `/subscribe${from.search || ""}` : "/subscribe", {
         replace: true,
         state: {
           notice: "choose_plan",

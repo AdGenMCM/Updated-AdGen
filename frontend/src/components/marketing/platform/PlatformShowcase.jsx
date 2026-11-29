@@ -25,15 +25,15 @@ const connectedBenefits = [
   },
   {
     label: "Campaign Reporting",
-    title: "Pull reporting from Google Ads, Meta Ads, and manual tracking",
+    title: "Bring connected campaign results together in one report.",
   },
   {
     label: "Performance Intelligence",
-    title: "Qualified results guide future image and video generations.",
+    title: "Apply qualified performance patterns to future image and video ads.",
   },
   {
     label: "Campaign Intelligence",
-    title: "Reviews connected campaigns, prioritizes issues and opportunities, and explains what deserves attention next.",
+    title: "Understand what is working and identify campaign optimization opportunities.",
   },
 ];
 

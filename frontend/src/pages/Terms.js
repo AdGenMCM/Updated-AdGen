@@ -117,6 +117,8 @@ export default function Terms() {
               </div>
               <ul className="legal-v2-list">
                 <li>Plans are billed in advance on a recurring monthly basis.</li>
+                <li>Eligible new paid subscribers may choose a 10-day free trial of monthly Pro. A valid payment method is required. The subscription charge is $0 during the trial. Unless canceled before the trial ends, your payment method will automatically be charged $79.99 per month plus applicable taxes at the end of the trial and each monthly renewal thereafter.</li>
+                <li>Cancel before the trial end date in My Account using the secure billing portal to avoid the first subscription charge. Trial access continues until the scheduled end of the trial when canceled at period end. Trial allowances are limited to the disclosed trial limits, and full paid Pro allowances become available only after successful payment. At expiration without confirmed payment, access returns to Free. Trial eligibility is limited to one trial per eligible account.</li>
                 <li>
                   Your subscription renews automatically unless it is canceled
                   before the next renewal date.

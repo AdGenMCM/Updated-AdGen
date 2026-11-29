@@ -30,7 +30,7 @@ const API_BASE = (
 
 const TIER_LABELS = {
   free: "Free",
-  trial_monthly: "Trial",
+  trial_monthly: "Basic",
   starter_monthly: "Starter",
   pro_monthly: "Pro",
   business_monthly: "Business",

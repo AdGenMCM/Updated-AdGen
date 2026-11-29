@@ -5,6 +5,7 @@ from typing import Any
 from google.cloud import firestore as gc_firestore
 
 from auth_helpers import get_db
+from integrations.platform_policy import save_authorized_connection
 from .security import encrypt_secret, decrypt_secret
 
 
@@ -47,37 +48,34 @@ def save_connection(
     google_email: str | None = None,
 ) -> None:
     now = int(time.time())
-    existing = connection_ref(uid).get().to_dict() or {}
-
-    encrypted = (
-        encrypt_secret(refresh_token)
-        if refresh_token
-        else existing.get("refreshTokenEncrypted")
-    )
-    if not encrypted:
-        raise RuntimeError(
-            "Google did not return a refresh token. "
-            "Reconnect and grant consent again."
+    def payload(existing):
+        encrypted = (
+            encrypt_secret(refresh_token)
+            if refresh_token
+            else existing.get("refreshTokenEncrypted")
         )
+        if not encrypted:
+            raise RuntimeError(
+                "Google did not return a refresh token. "
+                "Reconnect and grant consent again."
+            )
 
-    connection_ref(uid).set(
-        {
-            "uid": uid,
-            "status": "connected",
-            "refreshTokenEncrypted": encrypted,
-            "scope": scope,
-            "googleEmail": google_email,
-            "selectedCustomerId": existing.get("selectedCustomerId"),
-            "selectedCustomerName": existing.get("selectedCustomerName"),
-            "loginCustomerId": existing.get("loginCustomerId"),
-            "selectedCustomerIsManager": existing.get(
-                "selectedCustomerIsManager", False
-            ),
-            "connectedAt": existing.get("connectedAt") or now,
-            "updatedAt": now,
-        },
-        merge=True,
-    )
+        return {
+                "uid": uid,
+                "status": "connected",
+                "refreshTokenEncrypted": encrypted,
+                "scope": scope,
+                "googleEmail": google_email,
+                "selectedCustomerId": existing.get("selectedCustomerId"),
+                "selectedCustomerName": existing.get("selectedCustomerName"),
+                "loginCustomerId": existing.get("loginCustomerId"),
+                "selectedCustomerIsManager": existing.get(
+                    "selectedCustomerIsManager", False
+                ),
+                "connectedAt": existing.get("connectedAt") or now,
+                "updatedAt": now,
+        }
+    save_authorized_connection(uid, "google_ads", payload)
 
 
 def disconnect(uid: str) -> None:

@@ -1,3 +1,5 @@
+import useTrialClock from "../hooks/useTrialClock";
+import { planAccess, trialEndLabel, trialRemainingLabel } from "../utils/planAccess";
 import CreditPackModal from "../components/billing/CreditPackModal";
 import React, {
   useEffect,
@@ -91,28 +93,16 @@ export default function DashboardLayout({ children }) {
     usage,
     videoUsage,
     optimizerUsage,
+    entitlements,
     planLabel,
     stripe,
     userDoc,
     isAdmin,
   } = useWorkspace() || {};
 
-  const stripeStatus = String(
-    stripe?.status || ""
-  ).toLowerCase();
-
-  const hasConfirmedStripePlan =
-    stripe?.tier &&
-    (
-      stripeStatus === "active" ||
-      stripeStatus === "trialing" ||
-      stripeStatus === "past_due"
-    );
-
-  const effectiveTier =
-    (hasConfirmedStripePlan ? stripe.tier : null) ||
-    userDoc?.tier ||
-    "free";
+  const trialClock = useTrialClock(stripe);
+  const access = planAccess({ ...userDoc, stripe }, trialClock);
+  const effectiveTier = access.tier;
 
   const isFreePlan = !isAdmin && effectiveTier === "free";
 
@@ -138,6 +128,10 @@ export default function DashboardLayout({ children }) {
   const purchasedVideos = videoUsage?.purchasedRemaining ?? 0;
   const optimizerUsed = optimizerUsage?.used ?? 0;
   const optimizerCap = optimizerUsage?.cap ?? 0;
+  const analysisUsage = entitlements?.usage?.campaignAnalyses;
+  const analysisPct = Number(analysisUsage?.cap) > 0
+    ? Math.max(0, Math.min(100, Math.round((Number(analysisUsage?.used || 0) / Number(analysisUsage.cap)) * 100)))
+    : 0;
 
   const imagePct = imageCap
     ? Math.min(100, Math.round((imageUsed / imageCap) * 100))
@@ -572,6 +566,13 @@ const getSafeNotificationDestination = (notification) => {
               <strong>{planLabel}</strong>
             </div>
 
+            {access.trialing && (
+              <div className="dash-trial-note">
+                <strong>{trialRemainingLabel(stripe?.trialEnd, trialClock)}</strong>
+                <span>Ends {trialEndLabel(stripe?.trialEnd)}</span>
+                <NavLink to="/account">Manage trial</NavLink>
+              </div>
+            )}
             <div className="dash-usage-group dash-usage-group-with-icon">
               <span className="dash-usage-icon" aria-hidden="true">
                 <Images size={16} />
@@ -620,6 +621,20 @@ const getSafeNotificationDestination = (notification) => {
                   </div>
                   <div className="dash-usage-bar">
                     <span style={{ width: `${optimizerPct}%` }} />
+                  </div>
+                </div>
+              </div>
+            )}
+            {analysisUsage?.cap != null && (
+              <div className="dash-usage-group dash-usage-group-with-icon">
+                <span className="dash-usage-icon" aria-hidden="true"><LineChart size={16} /></span>
+                <div className="dash-usage-content">
+                  <div className="dash-usage-row">
+                    <span>Campaign analyses</span>
+                    <strong>{analysisUsage.used} / {analysisUsage.cap}</strong>
+                  </div>
+                  <div className="dash-usage-bar">
+                    <span style={{ width: `${analysisPct}%` }} />
                   </div>
                 </div>
               </div>

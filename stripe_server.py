@@ -1,6 +1,9 @@
 # stripe_server.py
 import os
 import json
+import time
+import uuid
+from trial_policy import TRIAL_DAYS, TRIAL_MARKER, trial_subscription, subscription_access, is_positive_paid_invoice
 from typing import Optional, Dict, Any
 
 from fastapi import APIRouter, HTTPException, Request, Query, Header
@@ -16,6 +19,7 @@ from google.cloud import firestore as gc_firestore
 from auth_helpers import get_db, get_bearer_token, verify_firebase_token
 from notification_utils import create_notification
 from customer_intelligence.event_service import track_event
+from customer_intelligence.trial_events import subscription_milestones
 from email_engine.email_service import send_credit_purchase_confirmation
 
 
@@ -115,6 +119,7 @@ _load_settings_from_env()
 class CheckoutPayload(BaseModel):
     email: Optional[str] = None
     tier: str
+    freeTrial: bool = False
 
 
 class PaidPurchaseClaimPayload(BaseModel):
@@ -252,9 +257,133 @@ def extract_subscription_period(subscription: Dict[str, Any]) -> tuple[Optional[
 
 
 
+def _invoice_subscription_id(invoice):
+    value = invoice.get("subscription") or ((invoice.get("parent") or {}).get("subscription_details") or {}).get("subscription")
+    return value.get("id") if hasattr(value, "get") else value
+
+
+def _trial_claim_ref(db, uid):
+    return db.collection("pro_trial_claims").document(uid)
+
+
+def _trial_enabled():
+    return (os.getenv("ADGEN_PRO_TRIAL_ENABLED", "false").lower() == "true"
+            and bool(os.getenv("ADGEN_PRO_TRIAL_PORTAL_CONFIGURATION_ID", "").strip()))
+
+
+def _trial_eligible(db, uid, user_data, customer_id):
+    if not _trial_enabled():
+        return False
+    if (_trial_claim_ref(db, uid).get().to_dict() or {}).get("consumed"):
+        return False
+    if (user_data.get("analytics") or {}).get("firstPaidPurchaseResolved"):
+        return False
+    info = user_data.get("stripe") or {}
+    if info.get("subscriptionId") or info.get("proTrialUsed"):
+        return False
+    if customer_id and stripe.Subscription.list(customer=customer_id, status="all", limit=1).data:
+        return False
+    return True
+
+
+def persist_subscription(db, uid, subscription, *, invoice=None):
+    """One authoritative writer for webhook, checkout return and admin sync.
+
+    For trial subscriptions, a positive paid subscription invoice is required
+    before activating paid entitlements. The initial zero-dollar invoice is not proof.
+    """
+    sub_id = subscription.get("id")
+    customer_id = subscription.get("customer")
+    items = (subscription.get("items") or {}).get("data") or []
+    price_id = (items[0].get("price") or {}).get("id") if items else None
+    tier = price_id_to_tier(price_id)
+    start, end = extract_subscription_period(subscription)
+    is_trial = trial_subscription(subscription)
+    ref = db.collection("users").document(uid)
+    current = (ref.get().to_dict() or {}).get("stripe") or {}
+    # A late deletion/invoice for an old subscription must not replace the current one.
+    if current.get("subscriptionId") and current.get("subscriptionId") != sub_id:
+        relevant = _select_relevant_subscription(customer_id)
+        if relevant and relevant.get("id") != sub_id:
+            return current
+    is_trial = is_trial or (current.get("subscriptionId") == sub_id and current.get("isProTrial") is True)
+    paid = bool(current.get("subscriptionId") == sub_id and current.get("trialPaid") is True)
+    paid_invoice = current.get("trialPaidInvoiceId") if paid else None
+    if is_trial and not paid and subscription.get("status") == "active":
+        candidates = [invoice] if invoice is not None else []
+        candidates += list(stripe.Invoice.list(subscription=sub_id, status="paid", limit=100).data or [])
+        for candidate in candidates:
+            if candidate and _invoice_subscription_id(candidate) == sub_id and is_positive_paid_invoice(candidate):
+                paid = True
+                paid_invoice = candidate.get("id")
+                break
+    # Persist the original trial markers even if Stripe removes trial_start on a later update.
+    if is_trial and not trial_subscription(subscription):
+        subscription = dict(subscription)
+        subscription["metadata"] = {**(subscription.get("metadata") or {}), TRIAL_MARKER: "1"}
+    status, effective_tier = subscription_access(subscription, tier, paid)
+    update = {"customerId": customer_id, "subscriptionId": sub_id, "status": status,
+              "tier": effective_tier, "priceId": price_id, "rawStatus": subscription.get("status"),
+              "currentPeriodStart": start, "currentPeriodEnd": end,
+              "isProTrial": is_trial, "trialPaid": paid, "trialPaidInvoiceId": paid_invoice,
+              "trialStart": subscription.get("trial_start") or (current.get("trialStart") if current.get("subscriptionId") == sub_id and is_trial else None), "trialEnd": subscription.get("trial_end") or (current.get("trialEnd") if current.get("subscriptionId") == sub_id and is_trial else None),
+              "cancelAtPeriodEnd": bool(subscription.get("cancel_at_period_end")),
+              "updatedAt": firestore.SERVER_TIMESTAMP,
+              "requestedTier": firestore.DELETE_FIELD,
+              "tierSyncError": firestore.DELETE_FIELD if tier else "Unmapped Stripe price: " + str(price_id)}
+    @gc_firestore.transactional
+    def write(tx):
+        old = (ref.get(transaction=tx).to_dict() or {}).get("stripe") or {}
+        # Never regress confirmed conversion because of a simultaneous stale trial snapshot.
+        if old.get("subscriptionId") == sub_id and old.get("trialPaid") is True and not paid:
+            return old
+        if is_trial:
+            tx.set(_trial_claim_ref(db, uid), {"consumed": True, "subscriptionId": sub_id,
+                   "customerId": customer_id, "updatedAt": firestore.SERVER_TIMESTAMP}, merge=True)
+            update["proTrialUsed"] = True
+        tx.set(ref, {"stripe": update}, merge=True)
+        return update
+    projected = write(db.transaction())
+    if projected.get("subscriptionId") == sub_id and projected.get("isProTrial"):
+        try:
+            confirmed_invoice = None
+            if projected.get("trialPaid") and projected.get("trialPaidInvoiceId"):
+                confirmed_invoice = invoice if invoice and invoice.get("id") == projected["trialPaidInvoiceId"] else stripe.Invoice.retrieve(projected["trialPaidInvoiceId"])
+            subscription_milestones(db, uid, projected, confirmed_invoice)
+        except Exception as exc:
+            print("PRO TRIAL MILESTONE ERROR:", repr(exc), flush=True)
+    return projected
+
+
+@stripe_router.get("/pro-trial/eligibility")
+def pro_trial_eligibility(authorization: Optional[str] = Header(default=None)):
+    uid, _, _ = _require_authenticated_user(authorization)
+    db = get_db()
+    user_data = db.collection("users").document(uid).get().to_dict() or {}
+    customer_id = (user_data.get("stripe") or {}).get("customerId")
+    return {"eligible": _trial_eligible(db, uid, user_data, customer_id), "days": TRIAL_DAYS}
+
+
+def _reserve_checkout(db, uid, tier, free_trial):
+    """Serialize subscription Checkout creation per Firebase UID, including paid checkout."""
+    ref = db.collection("subscription_checkout_locks").document(uid)
+    now = int(time.time())
+    @gc_firestore.transactional
+    def reserve(tx):
+        old = ref.get(transaction=tx).to_dict() or {}
+        if int(old.get("expiresAt") or 0) > now:
+            if old.get("tier") == tier and bool(old.get("freeTrial")) == free_trial and old.get("sessionId"):
+                return old
+            raise HTTPException(409, "Another subscription checkout is already open. Complete it or wait for it to expire.")
+        data = {"key": uuid.uuid4().hex, "tier": tier, "freeTrial": free_trial, "expiresAt": now + 35*60, "sessionId": None}
+        tx.set(ref, data)
+        return data
+    return ref, reserve(db.transaction())
+
+
 def _tier_label(tier: Optional[str]) -> str:
     labels = {
-        "trial_monthly": "Trial",
+        "trial_monthly": "Basic",
         "starter_monthly": "Starter",
         "pro_monthly": "Pro",
         "business_monthly": "Business",
@@ -388,6 +517,8 @@ def create_checkout_session(
                 detail="Invalid or unavailable tier.",
             )
 
+        if body.freeTrial and body.tier != "pro_monthly":
+            raise HTTPException(400, "The free trial is available only on monthly Pro.")
         price_id = PRICE_MAP[body.tier]
         db = get_db()
         user_ref = db.collection("users").document(uid)
@@ -413,10 +544,27 @@ def create_checkout_session(
                 },
             )
 
+        if body.freeTrial:
+            if not _trial_eligible(db, uid, user_data, customer_id):
+                raise HTTPException(409, "This account is not eligible for the Pro free trial.")
+        if customer_id:
+            owner = _resolve_uid_for_customer(db, customer_id, expected_uid=uid)
+            if owner != uid:
+                raise HTTPException(403, "Stripe customer ownership could not be verified.")
+            existing = _select_relevant_subscription(customer_id)
+            if existing and existing.get("status") in {"active", "trialing", "past_due", "incomplete", "paused", "unpaid"}:
+                raise HTTPException(409, "Manage your existing subscription in the billing portal.")
+        lock_ref, lock = _reserve_checkout(db, uid, body.tier, body.freeTrial)
+        if lock.get("sessionId"):
+            existing_session = stripe.checkout.Session.retrieve(lock["sessionId"])
+            if existing_session.get("status") == "open":
+                return {"url": existing_session.get("url")}
+            raise HTTPException(409, "Previous checkout is no longer open. Sync your subscription or wait for the checkout lock to expire.")
         if not customer_id:
             customer = stripe.Customer.create(
                 email=body.email or token_email or None,
                 metadata={"firebase_uid": uid},
+                idempotency_key=f"adgen-customer:{uid}",
             )
             customer_id = customer.id
         else:
@@ -444,6 +592,13 @@ def create_checkout_session(
             merge=True,
         )
 
+        subscription_data = {"metadata": {"firebase_uid": uid, "requested_tier": body.tier}}
+        trial_options = {}
+        if body.freeTrial:
+            subscription_data["metadata"][TRIAL_MARKER] = "1"
+            subscription_data.update({"trial_period_days": TRIAL_DAYS,
+                "trial_settings": {"end_behavior": {"missing_payment_method": "cancel"}}})
+            trial_options = {"payment_method_collection": "always", "payment_method_types": ["card"]}
         session = stripe.checkout.Session.create(
             mode="subscription",
             customer=customer_id,
@@ -452,24 +607,23 @@ def create_checkout_session(
                 "firebase_uid": uid,
                 "requested_tier": body.tier,
             },
-            subscription_data={
-                "metadata": {
-                    "firebase_uid": uid,
-                    "requested_tier": body.tier,
-                }
-            },
+            subscription_data=subscription_data,
+            expires_at=int(time.time()) + 31*60,
+            idempotency_key=f"adgen-checkout:{lock['key']}",
+            **trial_options,
             line_items=[{"price": price_id, "quantity": 1}],
             success_url=(
                 f"{FRONTEND_URL}/subscribe"
                 "?success=1&session_id={{CHECKOUT_SESSION_ID}}"
             ),
             cancel_url=f"{FRONTEND_URL}/subscribe?canceled=1",
-            allow_promotion_codes=True,
+            allow_promotion_codes=not body.freeTrial,
             automatic_tax={"enabled": True},
             billing_address_collection="required",
             customer_update={"address": "auto", "shipping": "auto"},
         )
 
+        lock_ref.set({"sessionId": session.id}, merge=True)
         return {"url": session.url}
 
     except HTTPException:
@@ -726,7 +880,7 @@ def claim_first_paid_purchase(
             or (session.get("metadata") or {}).get("firebase_uid")
         )
 
-        if session_uid and session_uid != uid:
+        if session_uid != uid:
             raise HTTPException(
                 status_code=403,
                 detail="Checkout session does not belong to this account.",
@@ -873,8 +1027,14 @@ def create_portal_session(
         uid, _email, _claims = _require_authenticated_user(authorization)
         db = get_db()
         _user_data, customer_id = _get_user_stripe_customer(db, uid)
-
+        portal_options = {}
+        info = _user_data.get("stripe") or {}
+        if info.get("isProTrial") and not info.get("trialPaid"):
+            configuration = os.getenv("ADGEN_PRO_TRIAL_PORTAL_CONFIGURATION_ID", "").strip()
+            if configuration:
+                portal_options["configuration"] = configuration
         session = stripe.billing_portal.Session.create(
+            **portal_options,
             customer=customer_id,
             return_url=f"{FRONTEND_URL}/account?billing_return=1",
         )
@@ -905,7 +1065,7 @@ async def stripe_webhook(request: Request):
                 WEBHOOK_SECRET,
             )
         else:
-            event = json.loads(payload.decode("utf-8"))
+            return JSONResponse(status_code=503, content={"error": "Stripe webhook signing secret is not configured"})
     except Exception as exc:
         return JSONResponse(
             status_code=400,
@@ -944,86 +1104,15 @@ async def stripe_webhook(request: Request):
         period_end = None
         sub_status = None
 
-        if event_type == "checkout.session.completed":
-            customer_id = obj.get("customer")
-            sub_id = obj.get("subscription")
-
-            checkout_status = obj.get("status")
-            payment_status = obj.get("payment_status")
-
-            status = (
-                "active"
-                if (
-                    checkout_status == "complete"
-                    and payment_status in {"paid", "no_payment_required"}
-                )
-                else "pending"
-            )
-
-            if sub_id:
-                try:
-                    subscription = stripe.Subscription.retrieve(
-                        sub_id,
-                        expand=["items.data.price"],
-                    )
-
-                    sub_status = (
-                        subscription.get("status")
-                        or "inactive"
-                    )
-
-                    status = (
-                        "active"
-                        if sub_status in {"active", "trialing", "past_due"}
-                        else "inactive"
-                    )
-
-                    items = (
-                        subscription.get("items")
-                        or {}
-                    ).get("data") or []
-
-                    if items and items[0].get("price"):
-                        price_id = items[0]["price"].get("id")
-                        tier = price_id_to_tier(price_id)
-
-                    period_start, period_end = (
-                        extract_subscription_period(subscription)
-                    )
-
-                except Exception as exc:
-                    print(
-                        "CHECKOUT SUBSCRIPTION RETRIEVAL ERROR:",
-                        repr(exc),
-                    )
-
-        elif event_type in {
-            "customer.subscription.created",
-            "customer.subscription.updated",
-        }:
-            customer_id = obj.get("customer")
-            sub_id = obj.get("id")
-            sub_status = obj.get("status") or "inactive"
-
-            status = (
-                "active"
-                if sub_status in {"active", "trialing", "past_due"}
-                else "inactive"
-            )
-
-            items = obj.get("items", {}).get("data", []) or []
-
-            if items and items[0].get("price"):
-                price_id = items[0]["price"].get("id")
-                tier = price_id_to_tier(price_id)
-
-            period_start, period_end = extract_subscription_period(obj)
-
-        else:
-            customer_id = obj.get("customer")
-            sub_id = obj.get("id")
-            sub_status = obj.get("status") or "canceled"
-            status = "inactive"
+        customer_id = obj.get("customer")
+        sub_id = obj.get("subscription") if event_type == "checkout.session.completed" else obj.get("id")
+        if not sub_id:
+            return {"received": True}
+        subscription = stripe.Subscription.retrieve(sub_id, expand=["items.data.price"])
+        sub_status = subscription.get("status")
+        items = (subscription.get("items") or {}).get("data") or []
+        price_id = (items[0].get("price") or {}).get("id") if items else None
+        tier = price_id_to_tier(price_id)
 
         uid = _resolve_uid_for_customer(db, customer_id)
 
@@ -1034,37 +1123,11 @@ async def stripe_webhook(request: Request):
             previous_tier = previous_stripe.get("tier")
             previous_status = previous_stripe.get("status")
 
-            stripe_update: Dict[str, Any] = {
-                "customerId": customer_id,
-                "subscriptionId": sub_id,
-                "status": status,
-                "updatedAt": firestore.SERVER_TIMESTAMP,
-            }
-
-            if price_id:
-                stripe_update["priceId"] = price_id
-
-            if tier:
-                stripe_update["tier"] = tier
-                stripe_update["tierSyncError"] = firestore.DELETE_FIELD
-            elif price_id:
-                stripe_update["tierSyncError"] = (
-                    f"Unmapped Stripe price ID: {price_id}"
-                )
-                print(
-                    "STRIPE PRICE MAP ERROR:",
-                    price_id,
-                    "is not present in STRIPE_PRICE_MAP_JSON or "
-                    "STRIPE_LEGACY_PRICE_MAP_JSON",
-                )
-
-            if period_start:
-                stripe_update["currentPeriodStart"] = int(period_start)
-
-            if period_end:
-                stripe_update["currentPeriodEnd"] = int(period_end)
-
-            user_ref.set({"stripe": stripe_update}, merge=True)
+            projected = persist_subscription(db, uid, subscription)
+            if projected.get("subscriptionId") != sub_id:
+                return {"received": True}
+            status = projected.get("status")
+            tier = projected.get("tier")
 
             metadata = {
                 "stripeEventId": event_id,
@@ -1160,21 +1223,15 @@ async def stripe_webhook(request: Request):
         uid = _resolve_uid_for_customer(db, customer_id)
 
         invoice_id = obj.get("id")
-        subscription_id = obj.get("subscription")
+        subscription_id = _invoice_subscription_id(obj)
         amount_due = obj.get("amount_due")
         currency = str(obj.get("currency") or "usd").upper()
 
-        if uid:
-            db.collection("users").document(uid).set(
-                {
-                    "stripe": {
-                        "status": "past_due",
-                        "updatedAt": firestore.SERVER_TIMESTAMP,
-                    }
-                },
-                merge=True,
-            )
-
+        if uid and subscription_id:
+            subscription = stripe.Subscription.retrieve(subscription_id, expand=["items.data.price"])
+            projected = persist_subscription(db, uid, subscription)
+            if projected.get("subscriptionId") != subscription_id:
+                return {"received": True}
             amount_text = ""
             try:
                 amount_text = (
@@ -1223,21 +1280,16 @@ async def stripe_webhook(request: Request):
         customer_id = obj.get("customer")
         uid = _resolve_uid_for_customer(db, customer_id)
 
-        if uid:
+        subscription_id = _invoice_subscription_id(obj)
+        if uid and subscription_id:
             user_ref = db.collection("users").document(uid)
             current = user_ref.get().to_dict() or {}
             current_status = (current.get("stripe") or {}).get("status")
-
-            if current_status == "past_due":
-                user_ref.set(
-                    {
-                        "stripe": {
-                            "status": "active",
-                            "updatedAt": firestore.SERVER_TIMESTAMP,
-                        }
-                    },
-                    merge=True,
-                )
+            subscription = stripe.Subscription.retrieve(subscription_id, expand=["items.data.price"])
+            projected = persist_subscription(db, uid, subscription, invoice=obj)
+            if projected.get("subscriptionId") != subscription_id:
+                return {"received": True}
+            if current_status == "past_due" and projected.get("status") == "active":
 
                 track_event(
                     db,
@@ -1307,7 +1359,7 @@ def sync_subscription(
                 or (session.get("metadata") or {}).get("firebase_uid")
             )
 
-            if session_uid and session_uid != uid:
+            if session_uid != uid:
                 raise HTTPException(
                     status_code=403,
                     detail="Checkout session does not belong to this account.",
@@ -1376,37 +1428,11 @@ def sync_subscription(
             extract_subscription_period(subscription)
         )
 
-        active_like = {"active", "trialing", "past_due"}
-        status = (
-            "active"
-            if resolved_sub_status in active_like
-            else "inactive"
-        )
-
         if resolved_customer:
-            db.collection("stripe_customers").document(
-                resolved_customer
-            ).set({"uid": uid}, merge=True)
-
-        stripe_update: Dict[str, Any] = {
-            "customerId": resolved_customer,
-            "subscriptionId": resolved_sub_id,
-            "status": status,
-            "updatedAt": firestore.SERVER_TIMESTAMP,
-            "tierSyncError": firestore.DELETE_FIELD,
-            "requestedTier": firestore.DELETE_FIELD,
-        }
-
-        if resolved_price_id:
-            stripe_update["priceId"] = resolved_price_id
-        if resolved_tier:
-            stripe_update["tier"] = resolved_tier
-        if resolved_period_start:
-            stripe_update["currentPeriodStart"] = int(resolved_period_start)
-        if resolved_period_end:
-            stripe_update["currentPeriodEnd"] = int(resolved_period_end)
-
-        user_ref.set({"stripe": stripe_update}, merge=True)
+            db.collection("stripe_customers").document(resolved_customer).set({"uid": uid}, merge=True)
+        projected = persist_subscription(db, uid, subscription)
+        status = projected.get("status")
+        resolved_tier = projected.get("tier")
 
         return {
             "ok": True,
@@ -1425,3 +1451,70 @@ def sync_subscription(
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
+
+
+@stripe_router.post("/analytics/claim-trial-milestones")
+def claim_trial_milestones(authorization: Optional[str] = Header(default=None)):
+    """Return one-time, backend-confirmed acquisition events to the user's browser.
+
+    Uses the same first-paid marker as the existing Checkout purchase endpoint.
+    No client-provided amount, event name, or subscription ID is accepted.
+    """
+    uid, _email, _claims = _require_authenticated_user(authorization)
+    db = get_db()
+    ref = db.collection("users").document(uid)
+    allowed = {"trial_started", "trial_converted", "trial_canceled",
+               "ad_account_connected", "first_campaign_analysis_completed", "purchase_completed"}
+    events = []
+    # Deterministic event IDs avoid a full event-history scan every time the UI refreshes.
+    from customer_intelligence.trial_events import milestone_id
+    claim_info = (_trial_claim_ref(db, uid).get().to_dict() or {})
+    trial_sub = claim_info.get("subscriptionId")
+    for name in allowed:
+        scope = trial_sub if name.startswith("trial_") or name == "purchase_completed" else "first"
+        if not scope:
+            continue
+        event_ref = db.collection("customer_intelligence_events").document(milestone_id(uid, name, scope))
+        snap = event_ref.get()
+        row = snap.to_dict() or {}
+        if row.get("uid") != uid or row.get("eventName") != name or row.get("source") != "backend" or row.get("browserAnalyticsClaimed"):
+            continue
+        events.append((event_ref, row))
+    events.sort(key=lambda item: (item[1].get("occurredAt") or 0, item[1].get("eventName") or ""))
+    claimed = []
+    for event_ref, row in events:
+        name = row["eventName"]
+        meta = row.get("metadata") or {}
+        @gc_firestore.transactional
+        def claim(tx):
+            data = event_ref.get(transaction=tx).to_dict() or {}
+            if data.get("browserAnalyticsClaimed"):
+                return False
+            if name == "purchase_completed":
+                user = ref.get(transaction=tx).to_dict() or {}
+                if (user.get("analytics") or {}).get("firstPaidPurchaseResolved"):
+                    tx.set(event_ref, {"browserAnalyticsClaimed": True}, merge=True)
+                    return False
+                if not meta.get("invoiceId") or float(meta.get("value") or 0) <= 0:
+                    return False
+                tx.set(ref, {"analytics": {"firstPaidPurchaseResolved": True,
+                    "firstPaidPurchaseTracked": True,
+                    "firstPaidPurchaseResolvedAt": firestore.SERVER_TIMESTAMP,
+                    "firstPaidPurchaseSubscriptionId": meta.get("subscriptionId"),
+                    "firstPaidPurchaseTier": "pro_monthly",
+                    "firstPaidPurchaseValue": meta.get("value"),
+                    "firstPaidPurchaseCurrency": meta.get("currency")}}, merge=True)
+            tx.set(event_ref, {"browserAnalyticsClaimed": True,
+                               "browserAnalyticsClaimedAt": firestore.SERVER_TIMESTAMP}, merge=True)
+            return True
+        if claim(db.transaction()):
+            params = {"plan": "pro_monthly"} if name.startswith("trial_") or name == "purchase_completed" else {}
+            if meta.get("platform"):
+                params["platform"] = meta["platform"]
+            if name == "purchase_completed":
+                params.update({"transaction_id": meta["invoiceId"], "value": float(meta["value"]),
+                               "currency": meta.get("currency") or "USD",
+                               "items": [{"item_id": "pro_monthly", "item_name": "ADGen Pro",
+                                          "price": float(meta["value"]), "quantity": 1}]})
+            claimed.append({"name": name, "params": params})
+    return {"events": claimed}

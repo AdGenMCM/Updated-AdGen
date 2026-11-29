@@ -6,6 +6,7 @@ from typing import Any, Dict, Optional, Tuple
 from google.cloud import firestore as gc_firestore
 
 from plan_config import get_limit, normalize_tier
+from trial_policy import trial_phase, TRIAL_LIMITS
 
 
 def utc_month_key(dt: Optional[datetime] = None) -> str:
@@ -17,6 +18,12 @@ def get_usage_period(user_doc: Optional[Dict[str, Any]] = None) -> Dict[str, Any
     user_doc = user_doc or {}
     effective_tier, _status = get_tier_and_status(user_doc)
     tier = normalize_tier(effective_tier)
+
+    stripe = user_doc.get("stripe") or {}
+    if trial_phase(stripe) == "trialing":
+        key = f"pro_trial:{stripe.get('subscriptionId')}"
+        return {"periodKey": key, "periodStart": stripe.get("trialStart"),
+                "periodEnd": stripe.get("trialEnd"), "periodSource": "pro_trial", "month": key}
 
     if tier == "free":
         return {
@@ -64,6 +71,12 @@ def get_tier_and_status(
     user_doc = user_doc or {}
     stripe = user_doc.get("stripe") or {}
 
+    phase = trial_phase(stripe)
+    if phase == "trialing":
+        return "pro_monthly", "trialing"
+    if phase in {"awaiting_payment", "ended"}:
+        return "free", "active"
+
     stripe_tier = stripe.get("tier")
     stripe_status = str(
         stripe.get("status") or ""
@@ -86,10 +99,21 @@ def get_tier_and_status(
         user_doc.get("subscriptionStatus") or "inactive"
     ).strip().lower()
 
+    if stripe.get("subscriptionId") and stripe_status in {"inactive", "canceled", "unpaid", "incomplete_expired"}:
+        return "free", "active"
     if firestore_tier == "free":
         return "free", firestore_status
 
     return firestore_tier, firestore_status
+
+
+def get_effective_limit(user_doc, tier, resource):
+    phase = trial_phase((user_doc or {}).get("stripe") or {})
+    if phase == "trialing":
+        return int(TRIAL_LIMITS.get(resource, 0))
+    if phase in {"awaiting_payment", "ended"}:
+        return get_limit("free", resource)
+    return get_limit(tier, resource)
 
 
 def _usage_ref(db: gc_firestore.Client, uid: str):
@@ -155,6 +179,25 @@ def _resolve_period_scoped_bonus(
     return raw_bonus, False
 
 
+def _protected_key(period):
+    if period == "lifetime:free":
+        return "free"
+    if isinstance(period, str) and period.startswith("pro_trial:"):
+        return period
+    return None
+
+
+def _meter_counts(data):
+    return {"imageUsed": int(data.get("imageUsed", data.get("used", 0)) or 0),
+            "videoCreditsUsed": int(data.get("videoCreditsUsed", 0) or 0),
+            "optimizerRunsUsed": int(data.get("optimizerRunsUsed", 0) or 0)}
+
+
+def _previous_counts(data, period):
+    key = _protected_key(period)
+    return _meter_counts((data.get("protectedPeriodUsage") or {}).get(key) or {}) if key else _meter_counts({})
+
+
 def check_and_increment_resource(
     db: gc_firestore.Client,
     uid: str,
@@ -165,10 +208,7 @@ def check_and_increment_resource(
     if amount <= 0:
         raise ValueError("Usage increment must be greater than zero.")
 
-    user_doc = db.collection("users").document(uid).get().to_dict() or {}
-    period = get_usage_period(user_doc)
-    period_key = period["periodKey"]
-    base_limit = get_limit(tier, resource)
+    user_ref = db.collection("users").document(uid)
 
     used_field, bonus_field, bonus_period_field = _resource_fields(resource)
     purchased_field = _purchased_field(resource)
@@ -176,12 +216,20 @@ def check_and_increment_resource(
 
     @gc_firestore.transactional
     def _tx(transaction: gc_firestore.Transaction):
+        user_doc = user_ref.get(transaction=transaction).to_dict() or {}
+        effective_tier, status = get_tier_and_status(user_doc)
+        period = get_usage_period(user_doc)
+        period_key = period["periodKey"]
+        base_limit = get_effective_limit(user_doc, effective_tier, resource)
+        if effective_tier != tier or status not in {"active", "trialing"}:
+            return {"allowed": False, "resource": resource, "used": 0, "cap": base_limit,
+                    "remaining": 0, "totalRemaining": 0, "reason": "subscription_changed", **period}
         snap = ref.get(transaction=transaction)
         data = snap.to_dict() or {}
         current_period = data.get("periodKey") or data.get("month")
         used = int(data.get(used_field, data.get("used", 0) if resource == "images" else 0) or 0)
         if current_period != period_key:
-            used = 0
+            used = _previous_counts(data, period_key)[used_field]
 
         bonus, stale_bonus_found = _resolve_period_scoped_bonus(
             data=data, bonus_field=bonus_field, bonus_period_field=bonus_period_field,
@@ -197,6 +245,16 @@ def check_and_increment_resource(
             "periodEnd": period.get("periodEnd"), "periodSource": period.get("periodSource"),
             "month": period.get("month"), "updatedAt": gc_firestore.SERVER_TIMESTAMP,
         }
+        if current_period != period_key:
+            counts = _previous_counts(data, period_key)
+            base_update.update({**counts, "used": counts["imageUsed"]})
+            old_key = _protected_key(current_period)
+            if old_key:
+                base_update["protectedPeriodUsage"] = {**(data.get("protectedPeriodUsage") or {}), old_key: _meter_counts(data)}
+            for meter in ("images", "video_credits", "optimizer_runs"):
+                _, bf, pf = _resource_fields(meter)
+                base_update[bf] = 0
+                base_update[pf] = gc_firestore.DELETE_FIELD
         if stale_bonus_found:
             base_update[bonus_field] = 0
             base_update[bonus_period_field] = gc_firestore.DELETE_FIELD
@@ -269,6 +327,15 @@ def rollback_resource(
             update[used_field] = new_used
             if resource == "images": update["used"] = new_used
             changed = True
+        if plan_refund > 0 and expected_period_key != current_period and _protected_key(expected_period_key):
+            archive = dict(data.get("protectedPeriodUsage") or {})
+            key = _protected_key(expected_period_key)
+            if key in archive:
+                counts = _meter_counts(archive[key])
+                counts[used_field] = max(0, counts[used_field] - plan_refund)
+                archive[key] = counts
+                update["protectedPeriodUsage"] = archive
+                changed = True
         if purchased_refund > 0 and purchased_field:
             current_purchased = max(0, int(data.get(purchased_field, 0) or 0))
             update[purchased_field] = current_purchased + purchased_refund
@@ -292,7 +359,7 @@ def peek_resource(
 
     period = get_usage_period(user_doc)
     period_key = period["periodKey"]
-    base_limit = get_limit(tier, resource)
+    base_limit = get_effective_limit(user_doc, tier, resource)
 
     used_field, bonus_field, bonus_period_field = _resource_fields(resource)
     ref = _usage_ref(db, uid)
@@ -305,7 +372,7 @@ def peek_resource(
         used = int(data.get(used_field, 0) or 0)
 
     if current_period != period_key:
-        used = 0
+        used = _previous_counts(data, period_key)[used_field]
 
     bonus, stale_bonus_found = _resolve_period_scoped_bonus(
         data=data,
@@ -314,32 +381,6 @@ def peek_resource(
         active_period_key=period_key,
         current_usage_period=current_period,
     )
-
-    # Read operations also clean expired legacy bonus data so the admin page,
-    # sidebar, and account page all converge on the correct base plan cap.
-    if stale_bonus_found:
-        cleanup = {
-            bonus_field: 0,
-            bonus_period_field: gc_firestore.DELETE_FIELD,
-            "updatedAt": gc_firestore.SERVER_TIMESTAMP,
-        }
-
-        if current_period != period_key:
-            cleanup.update(
-                {
-                    "periodKey": period_key,
-                    "periodStart": period.get("periodStart"),
-                    "periodEnd": period.get("periodEnd"),
-                    "periodSource": period.get("periodSource"),
-                    "month": period.get("month"),
-                    used_field: 0,
-                }
-            )
-
-            if resource == "images":
-                cleanup["used"] = 0
-
-        ref.set(cleanup, merge=True)
 
     cap = base_limit + bonus
     purchased_field = _purchased_field(resource)

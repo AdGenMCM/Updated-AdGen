@@ -18,6 +18,7 @@ from customer_intelligence.event_service import track_event
 from .config import get_email_config
 from .email_service import EMAIL_DELIVERIES_COLLECTION, send_email_once, _first_name
 from .lifecycle_config import get_lifecycle_settings
+from .pro_trial import process_trial_email
 from .templates import (
     render_account_disabled_email,
     render_lifecycle_campaign_email,
@@ -320,9 +321,9 @@ def evaluate_user(uid: str, user_doc: dict, *, now: Optional[int] = None) -> lis
             candidates.append(Candidate("brand_kit", "activation", "Keep every creative on brand", "Set up your Brand Kit once, then apply your brand identity across future image and video generations.", "Create my Brand Kit", "/brand-kit", 85))
         if settings.campaigns["first_video"] and age_days >= 5 and has_feature(tier, "video_generation") and int(limits.get("video_credits") or 0) > 0 and not video_exists:
             candidates.append(Candidate("first_video", "activation", "Turn your creative into a video ad", "Your plan includes Video Ads. Animate a product image or generate a campaign-ready marketing video from your prompt.", "Create a video ad", "/video-ads", 80))
-        if settings.campaigns["google_ads"] and age_days >= 7 and has_feature(tier, "performance_tracking") and not _connection_exists("google_ads_connections", uid):
+        if settings.campaigns["google_ads"] and age_days >= 7 and (tier == "starter_monthly" or has_feature(tier, "performance_tracking")) and not _connection_exists("google_ads_connections", uid):
             candidates.append(Candidate("google_ads", "activation", "Connect Google Ads to ADGen", "Bring campaign performance into ADGen so your creative intelligence can learn from real results.", "Connect Google Ads", "/insights", 75))
-        if settings.campaigns["meta_ads"] and age_days >= 8 and has_feature(tier, "performance_tracking") and not _connection_exists("meta_ads_connections", uid):
+        if settings.campaigns["meta_ads"] and age_days >= 8 and (tier == "starter_monthly" or has_feature(tier, "performance_tracking")) and not _connection_exists("meta_ads_connections", uid):
             candidates.append(Candidate("meta_ads", "activation", "Connect Meta Ads to ADGen", "Sync Meta campaign performance and keep your creative insights together in one workspace.", "Connect Meta Ads", "/insights", 72))
         if settings.campaigns["performance_intelligence"] and age_days >= 10 and has_feature(tier, "advanced_insights") and (image_exists or video_exists) and not _performance_profile_exists(uid):
             candidates.append(Candidate("performance_intelligence", "activation", "Let ADGen learn from your winners", "Connect or enter performance data so Performance Intelligence can identify patterns and guide future generations.", "Open Performance Intelligence", "/insights", 70))
@@ -587,18 +588,23 @@ def process_user(
             test_mode=test_mode,
         )
 
-    if not settings.enabled and not test_mode:
-        return {
-            "sent": False,
-            "skipped": True,
-            "reason": "lifecycle_disabled",
-        }
-
     if not recipient:
         return {
             "sent": False,
             "skipped": True,
             "reason": "missing_email",
+        }
+
+    trial_result = process_trial_email(uid, user_doc, recipient, display_name,
+                                       test_mode=test_mode, campaign_key=campaign_key)
+    if trial_result is not None:
+        return trial_result
+
+    if not settings.enabled and not test_mode:
+        return {
+            "sent": False,
+            "skipped": True,
+            "reason": "lifecycle_disabled",
         }
 
     candidates = evaluate_user(uid, user_doc)

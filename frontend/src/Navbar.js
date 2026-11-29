@@ -1,3 +1,4 @@
+import { planAccess } from "./utils/planAccess";
 import React, { useEffect, useRef, useState } from "react";
 import { Link, NavLink } from "react-router-dom";
 import {
@@ -74,10 +75,7 @@ export default function Navbar() {
       (snapshot) => {
         const data = snapshot.data();
 
-        const nextStatus =
-          data?.stripe?.status ||
-          data?.subscriptionStatus ||
-          "inactive";
+        const nextStatus = planAccess(data).status;
 
         setSubStatus(nextStatus);
       },

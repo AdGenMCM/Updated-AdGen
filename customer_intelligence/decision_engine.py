@@ -79,6 +79,22 @@ def _candidate_recommendations(
 
     candidates: List[Dict[str, Any]] = []
 
+    if profile.get("trialPhase") == "trialing":
+        keys = []
+        if not (google_connected or meta_connected):
+            keys.append("trial_connect_ads")
+        elif not _count(profile, "campaignAnalyses"):
+            keys.append("trial_analyze")
+        elif not performance_intelligence_used and not _included_exhausted(profile, "images"):
+            keys.append("trial_create")
+        if not reporting_views:
+            keys.append("use_reporting")
+        keys.append("trial_manage")
+        if profile.get("trialCancelScheduled"):
+            keys.append("trial_starter")
+        return [_with_confidence(get_recommendation(key, reason="Pro trial activation"), 1.0) for key in keys]
+    if profile.get("trialPhase") == "ended" and tier == "free":
+        return [_with_confidence(get_recommendation("trial_starter", reason="Pro trial ended without conversion"), 1.0)]
     if commercial_state == "payment_attention":
         candidates.append(
             _with_confidence(
@@ -259,6 +275,9 @@ def _candidate_recommendations(
         "performance_intelligence",
         "creative_dna",
     )
+
+    if tier == "starter_monthly":
+        performance_attempted = _attempted_any(profile, "reporting", "unified_reporting", "performance_intelligence", "creative_dna", "manual_performance_tracking", "performance_tracking")
 
     if (
         performance_attempted

@@ -1,4 +1,7 @@
 import React from "react";
+import { useNavigate } from "react-router-dom";
+import { useAuth } from "../AuthProvider";
+import useProTrialEligibility from "../hooks/useProTrialEligibility";
 import "./Home.css";
 
 import Hero from "../components/marketing/hero/Hero";
@@ -13,10 +16,26 @@ import Reveal from "../components/motion/Reveal";
 
 
 export default function Home() {
+  const navigate = useNavigate();
+  const { currentUser, stripe, profileLoading } = useAuth();
+  const eligibility = useProTrialEligibility(currentUser, profileLoading, stripe);
+  const showTrial = !currentUser || eligibility.eligible;
+  const openProTrial = () => {
+    const destination = {
+      pathname: "/subscribe",
+      search: "?upgrade=1&tier=pro_monthly&freeTrial=1",
+    };
+    if (currentUser) {
+      navigate(destination);
+    } else {
+      navigate("/login", { state: { from: destination } });
+    }
+  };
+  const trialProps = { showTrial, onStartTrial: openProTrial };
   return (
     <main className="home-page home-v2">
       
-      <Hero />
+      <Hero {...trialProps} />
 
       <Reveal delay={100}>
         <CreativeProof />
@@ -35,7 +54,7 @@ export default function Home() {
       </Reveal>
 
       <Reveal delay={100}>
-        <PricingPreview />
+        <PricingPreview {...trialProps} />
       </Reveal>
 
       <Reveal delay={100}>
@@ -43,7 +62,7 @@ export default function Home() {
       </Reveal>
 
       <Reveal delay={100}>
-        <FinalCTA />
+        <FinalCTA {...trialProps} />
       </Reveal>
     </main>
   );

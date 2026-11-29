@@ -4,6 +4,11 @@ from typing import Any, Dict
 
 
 RECOMMENDATIONS: Dict[str, Dict[str, Any]] = {
+    "trial_connect_ads": {"title": "Connect an advertising account", "body": "Connect Google Ads or Meta Ads to analyze your campaign performance during your Pro trial.", "actionLabel": "Connect an account", "actionPath": "/insights", "category": "performance", "priority": 150},
+    "trial_analyze": {"title": "Analyze your campaigns", "body": "Run your first Campaign Intelligence analysis to identify opportunities in your real advertising data.", "actionLabel": "Analyze campaigns", "actionPath": "/insights", "category": "performance", "priority": 145},
+    "trial_create": {"title": "Create with Performance Intelligence", "body": "Use Performance Intelligence in the Image Generator to apply insights from connected campaign data.", "actionLabel": "Create an image", "actionPath": "/adgenerator", "category": "performance", "priority": 140},
+    "trial_manage": {"title": "Review your Pro trial", "body": "Review the trial end date, upcoming subscription charge and cancellation options in My Account.", "actionLabel": "Manage trial", "actionPath": "/account", "category": "billing", "priority": 135},
+    "trial_starter": {"title": "Continue with Starter", "body": "Starter includes one advertising platform (Google Ads or Meta Ads) and 3 campaign analyses per billing cycle for $34.99/month plus applicable tax. You can also stay on Free.", "actionLabel": "Compare plans", "actionPath": "/subscribe?upgrade=1", "category": "upgrade", "priority": 130},
     "buy_image_credits": {
         "title": "Keep creating with image credits",
         "body": "Your included image allowance is used. Buy a one-time image credit pack to keep creating without changing your plan, or upgrade for recurring monthly capacity.",

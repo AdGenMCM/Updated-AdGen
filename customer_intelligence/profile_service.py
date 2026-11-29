@@ -6,6 +6,7 @@ from typing import Any, Dict, Optional
 from google.cloud import firestore as gc_firestore
 
 from usage_caps import get_tier_and_status, peek_resource
+from trial_policy import trial_phase
 
 from .decision_engine import build_recommendation_list, choose_next_best_action
 from .scoring import calculate_scores
@@ -91,8 +92,20 @@ def get_or_create_profile(db, uid: str) -> Dict[str, Any]:
     ref = _profile_ref(db, uid)
     snap = ref.get()
     user_doc = db.collection("users").document(uid).get().to_dict() or {}
-    tier, _status = get_tier_and_status(user_doc)
+    tier, status = get_tier_and_status(user_doc)
+    stripe = user_doc.get("stripe") or {}
     credit_state = _credit_usage_state(db, uid, tier or "free", user_doc)
+    # Refresh plan state even when usage counters have not changed.
+    credit_state.update({"tier": tier or "free", "subscriptionStatus": status,
+                         "trialPhase": trial_phase(stripe), "trialCancelScheduled": bool(stripe.get("cancelAtPeriodEnd"))})
+    if stripe.get("isProTrial") and not stripe.get("trialPaid") and stripe.get("rawStatus") in {"past_due", "unpaid", "incomplete"}:
+        credit_state["subscriptionStatus"] = "past_due"
+    if stripe.get("isProTrial") and not stripe.get("trialPaid") and stripe.get("rawStatus") in {"canceled", "incomplete_expired"}:
+        credit_state["subscriptionStatus"] = "canceled"
+    if credit_state["trialPhase"] == "trialing":
+        for platform, key in (("google_ads", "googleAdsConnected"), ("meta_ads", "metaAdsConnected")):
+            connection = db.collection(platform+"_connections").document(uid).get().to_dict() or {}
+            credit_state[key] = connection.get("status") == "connected" and bool(connection.get("selectedCustomerId" if platform == "google_ads" else "selectedAdAccountId"))
 
     if snap.exists:
         profile = snap.to_dict() or {}
@@ -100,6 +113,7 @@ def get_or_create_profile(db, uid: str) -> Dict[str, Any]:
         if changed:
             profile.update(credit_state)
             profile["updatedAt"] = int(time.time())
+            profile["commercialState"] = calculate_scores(profile).commercial_state
             profile["nextBestAction"] = choose_next_best_action(profile)
             profile["recommendations"] = build_recommendation_list(profile)
             ref.set(profile, merge=True)
@@ -107,6 +121,7 @@ def get_or_create_profile(db, uid: str) -> Dict[str, Any]:
 
     profile = _base_profile(uid, user_doc)
     profile.update(credit_state)
+    profile["commercialState"] = calculate_scores(profile).commercial_state
     profile["nextBestAction"] = choose_next_best_action(profile)
     profile["recommendations"] = build_recommendation_list(profile)
     ref.set(profile)
@@ -145,6 +160,8 @@ def apply_event_to_profile(
         counters = _increment_nested(counters, "creativeGenerated")
         if creative_type == "video":
             counters = _increment_nested(counters, "videoGenerated")
+    elif event_name == "first_campaign_analysis_completed":
+        counters = _increment_nested(counters, "campaignAnalyses")
     elif event_name == "video.generated":
         counters = _increment_nested(counters, "creativeGenerated")
         counters = _increment_nested(counters, "videoGenerated")
@@ -180,6 +197,16 @@ def apply_event_to_profile(
     elif event_name == "subscription.payment_recovered":
         profile["subscriptionStatus"] = "active"
 
+    if metadata.get("usedPerformanceIntelligence") is True and event_name in {"creative.generated", "video.generated"}:
+        profile["performanceIntelligenceUsed"] = True
+    if (user_doc.get("stripe") or {}).get("isProTrial"):
+        actual = user_doc["stripe"]
+        profile["tier"] = tier or "free"
+        profile["subscriptionStatus"] = status
+        if not actual.get("trialPaid") and actual.get("rawStatus") in {"past_due", "unpaid", "incomplete"}:
+            profile["subscriptionStatus"] = "past_due"
+        elif not actual.get("trialPaid") and actual.get("rawStatus") in {"canceled", "incomplete_expired"}:
+            profile["subscriptionStatus"] = "canceled"
     profile["counters"] = counters
     profile["featureAccessAttempts"] = attempts
     profile["lastEventName"] = event_name

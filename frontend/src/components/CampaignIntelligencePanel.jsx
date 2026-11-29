@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useWorkspace } from "../context/WorkspaceContext";
 import { auth } from "../firebaseConfig";
 import "./CampaignIntelligencePanel.css";
 
@@ -59,14 +60,19 @@ async function authorizedFetch(path, options = {}) {
     throw new Error(
       typeof body?.detail === "string"
         ? body.detail
-        : "Could not prepare Campaign Intelligence."
+        : body?.detail?.message || "Could not prepare Campaign Intelligence."
     );
   }
   return body;
 }
 
-export default function CampaignIntelligencePanel({ dateRange: initialDateRange = "LAST_30_DAYS" }) {
+export default function CampaignIntelligencePanel({ dateRange: initialDateRange = "LAST_30_DAYS", fixedPlatform = null }) {
+  const { refreshWorkspace } = useWorkspace() || {};
   const [briefing, setBriefing] = useState(null);
+  const [quota, setQuota] = useState(null);
+  const refreshQuota = async () => {
+    try { const data = await authorizedFetch("/me/entitlements"); setQuota(data?.usage?.campaignAnalyses || null); } catch { /* Backend remains authoritative. */ }
+  };
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -75,7 +81,7 @@ export default function CampaignIntelligencePanel({ dateRange: initialDateRange 
   const [timelineOpen, setTimelineOpen] = useState(false);
   const [timelineFilter, setTimelineFilter] = useState("all");
   const [dateRange, setDateRange] = useState(initialDateRange || "LAST_30_DAYS");
-  const [platformFilter, setPlatformFilter] = useState("all");
+  const [platformFilter, setPlatformFilter] = useState(fixedPlatform || "all");
   const [analyzing, setAnalyzing] = useState(false);
   const [analysisStage, setAnalysisStage] = useState("");
   const [platformResults, setPlatformResults] = useState([]);
@@ -90,6 +96,7 @@ export default function CampaignIntelligencePanel({ dateRange: initialDateRange 
         `/campaign-intelligence/briefing?date_range=${encodeURIComponent(dateRange)}&platforms=${encodeURIComponent(platformFilter)}`
       );
       setBriefing(body || {});
+      await refreshQuota();
       setExpandedId(null);
       setExpandedAssessmentId(null);
       const historyBody = await authorizedFetch("/campaign-intelligence/history?limit=30");
@@ -103,6 +110,7 @@ export default function CampaignIntelligencePanel({ dateRange: initialDateRange 
   };
 
   const analyzeCampaigns = async () => {
+    if (analyzing || (quota?.cap != null && quota.remaining <= 0)) return;
     setAnalyzing(true);
     setAnalysisWarning("");
     setError("");
@@ -134,6 +142,8 @@ export default function CampaignIntelligencePanel({ dateRange: initialDateRange 
     } catch (err) {
       setError(err?.message || "Could not analyze campaigns.");
     } finally {
+      await refreshQuota();
+      void refreshWorkspace?.();
       setAnalyzing(false);
       window.setTimeout(() => setAnalysisStage(""), 2500);
     }
@@ -193,7 +203,7 @@ export default function CampaignIntelligencePanel({ dateRange: initialDateRange 
     return <div className="ci-state">Preparing your campaign briefing…</div>;
   }
 
-  if (error) {
+  if (error && !briefing) {
     return (
       <section className="ci-panel">
         <div className="ci-error">{error}</div>
@@ -209,11 +219,13 @@ export default function CampaignIntelligencePanel({ dateRange: initialDateRange 
 
   return (
     <section className="ci-panel">
+      {error && <div role="alert" className="ci-error">{error}</div>}
       <section className="ci-analysisControl">
         <div className="ci-analysisControlIntro">
           <span>Analyze my campaigns</span>
           <strong>Choose the history and platforms ADGen should review</strong>
           <p>Refreshing performs a new read-only sync before rebuilding the briefing.</p>
+          {quota?.cap != null && <p aria-live="polite"><strong>{quota.remaining} of {quota.cap} campaign analyses remaining</strong> {quota.periodSource === "pro_trial" ? "for this trial" : "this billing cycle"}.{quota.remaining <= 0 && " You can still review previous analyses."}</p>}
         </div>
 
         <div className="ci-analysisFields">
@@ -234,14 +246,14 @@ export default function CampaignIntelligencePanel({ dateRange: initialDateRange 
 
           <label>
             <span>Platforms</span>
-            <select value={platformFilter} onChange={(event) => setPlatformFilter(event.target.value)} disabled={analyzing}>
-              <option value="all">Google + Meta</option>
-              <option value="google_ads">Google only</option>
-              <option value="meta_ads">Meta only</option>
+            <select value={platformFilter} onChange={(event) => setPlatformFilter(event.target.value)} disabled={analyzing || !!fixedPlatform}>
+              {!fixedPlatform && <option value="all">Google + Meta</option>}
+              {(!fixedPlatform || fixedPlatform === "google_ads") && <option value="google_ads">Google only</option>}
+              {(!fixedPlatform || fixedPlatform === "meta_ads") && <option value="meta_ads">Meta only</option>}
             </select>
           </label>
 
-          <button type="button" className="ci-analyzeButton" onClick={analyzeCampaigns} disabled={analyzing}>
+          <button type="button" className="ci-analyzeButton" onClick={analyzeCampaigns} disabled={analyzing || (quota?.cap != null && quota.remaining <= 0)}>
             {analyzing
               ? "Analyzing campaigns…"
               : hasCompletedAnalysis

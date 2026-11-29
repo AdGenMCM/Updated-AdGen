@@ -4,7 +4,7 @@ from typing import Any, Dict, Optional
 
 from google.cloud import firestore as gc_firestore
 
-from plan_config import get_limit
+from usage_caps import get_effective_limit, get_tier_and_status
 
 SUMMARY_COLLECTION = "storage"
 SUMMARY_DOCUMENT = "summary"
@@ -31,7 +31,9 @@ def get_storage_summary(db, uid: str, tier: Optional[str]) -> Dict[str, Any]:
     data = snap.to_dict() or {}
 
     used = _safe_int(data.get("usedBytes"))
-    limit_bytes = get_limit(tier, "storage_bytes")
+    user_doc = db.collection("users").document(uid).get().to_dict() or {}
+    actual_tier, _ = get_tier_and_status(user_doc)
+    limit_bytes = get_effective_limit(user_doc, actual_tier, "storage_bytes")
     remaining = max(0, limit_bytes - used)
     percent = 0 if limit_bytes <= 0 else min(100, round((used / limit_bytes) * 100, 2))
 

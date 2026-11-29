@@ -1,3 +1,5 @@
+import useTrialClock from "../hooks/useTrialClock";
+import { planAccess } from "../utils/planAccess";
 import React, {
   createContext,
   useCallback,
@@ -124,6 +126,7 @@ export function WorkspaceProvider({ children }) {
   const { currentUser, stripe, userDoc } = useAuth();
 
   const [usage, setUsage] = useState(null);
+  const [entitlements, setEntitlements] = useState(null);
   const [videoUsage, setVideoUsage] = useState(null);
   const [optimizerUsage, setOptimizerUsage] = useState(null);
   const [storageUsage, setStorageUsage] = useState(null);
@@ -194,7 +197,7 @@ export function WorkspaceProvider({ children }) {
   const tierLabels = useMemo(
     () => ({
       free: "Free",
-      trial_monthly: "Trial",
+      trial_monthly: "Basic",
       early_access: "Early Access",
       starter_monthly: "Starter",
       pro_monthly: "Pro",
@@ -203,26 +206,13 @@ export function WorkspaceProvider({ children }) {
     []
   );
 
-  const stripeStatus = String(
-    stripe?.status || ""
-  ).toLowerCase();
-
-  const hasConfirmedStripePlan =
-    stripe?.tier &&
-    (
-      stripeStatus === "active" ||
-      stripeStatus === "trialing" ||
-      stripeStatus === "past_due"
-    );
-
-  const effectiveTier =
-    (hasConfirmedStripePlan ? stripe.tier : null) ||
-    userDoc?.tier ||
-    "free";
+  const trialClock = useTrialClock(stripe);
+  const access = planAccess({ ...userDoc, stripe }, trialClock);
+  const effectiveTier = access.tier;
 
   const planLabel = isAdmin
     ? "Admin"
-    : tierLabels[effectiveTier] || effectiveTier;
+    : access.trialing ? "Pro Trial" : tierLabels[effectiveTier] || effectiveTier;
 
   const fetchWorkspaceData = useCallback(
     async ({ force = false } = {}) => {
@@ -345,6 +335,7 @@ export function WorkspaceProvider({ children }) {
         ]);
 
         setUsage(usageData);
+        setEntitlements(entitlementsData);
         setVideoUsage(videoData);
         setOptimizerUsage(
           entitlementsData?.usage?.optimizerRuns || null
@@ -454,6 +445,7 @@ export function WorkspaceProvider({ children }) {
       lastUserIdRef.current = null;
 
       setUsage(null);
+      setEntitlements(null);
       setVideoUsage(null);
       setOptimizerUsage(null);
       setStorageUsage(null);
@@ -483,6 +475,9 @@ export function WorkspaceProvider({ children }) {
     stripe?.status,
     stripe?.currentPeriodStart,
     stripe?.currentPeriodEnd,
+    stripe?.trialPaid,
+    stripe?.trialEnd,
+    access.trialing,
     fetchWorkspaceData,
   ]);
 
@@ -526,6 +521,38 @@ export function WorkspaceProvider({ children }) {
     return () => { cancelled = true; };
   }, [currentUser, fetchWorkspaceData]);
 
+  // Server-confirmed milestones; never infer a purchase from the trial checkout.
+  useEffect(() => {
+    if (!currentUser?.uid || !apiBase || typeof window === "undefined") return undefined;
+    let stopped = false;
+    let running = false;
+    const flushMilestones = async () => {
+      if (stopped || running || typeof window.gtag !== "function") return;
+      running = true;
+      try {
+        const token = await currentUser.getIdToken();
+        const response = await fetch(`${apiBase}/analytics/claim-trial-milestones`, {
+          method: "POST", headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!response.ok) return;
+        const result = await response.json();
+        for (const event of result.events || []) {
+          // purchase is the existing GA4 ecommerce event. Do not emit a second
+          // revenue-bearing custom event for the same paid invoice.
+          window.gtag("event", event.name === "purchase_completed" ? "purchase" : event.name, event.params || {});
+        }
+      } catch (error) {
+        console.warn("[ADGen] Acquisition analytics unavailable:", error);
+      } finally {
+        running = false;
+      }
+    };
+    void flushMilestones();
+    const timer = window.setInterval(flushMilestones, 300000);
+    window.addEventListener("focus", flushMilestones);
+    return () => { stopped = true; window.clearInterval(timer); window.removeEventListener("focus", flushMilestones); };
+  }, [currentUser, apiBase, stripe?.trialPaid, stripe?.status]);
+
   const contextValue = useMemo(
     () => ({
       currentUser,
@@ -533,6 +560,7 @@ export function WorkspaceProvider({ children }) {
       userDoc,
       isAdmin,
       planLabel,
+      entitlements,
       usage,
       videoUsage,
       optimizerUsage,
@@ -550,6 +578,7 @@ export function WorkspaceProvider({ children }) {
       userDoc,
       isAdmin,
       planLabel,
+      entitlements,
       usage,
       videoUsage,
       optimizerUsage,

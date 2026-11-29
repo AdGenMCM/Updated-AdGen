@@ -28,7 +28,7 @@ PLAN_CONFIG: Dict[str, Dict[str, Any]] = {
     },
 
     "trial_monthly": {
-        "label": "Trial",
+        "label": "Basic",
         "monthly_price": 9.99,
         "limits": {
             "images": 10,

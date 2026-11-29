@@ -6,6 +6,13 @@ from typing import Dict, FrozenSet
 EVENTS: FrozenSet[str] = frozenset(
     {
         "user.created",
+        "trial_started",
+        "trial_converted",
+        "trial_canceled",
+        "ad_account_connected",
+        "first_campaign_analysis_completed",
+        "purchase_completed",
+        "subscription.first_paid",
         "user.logged_in",
         "creative.generated",
         "video.generated",

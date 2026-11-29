@@ -73,13 +73,14 @@ FEATURES: Dict[str, Dict[str, Any]] = {
     "google_ads": {
         "label": "Google Ads Integration",
         "route": "/insights",
-        "availability": "feature:performance_tracking",
+        "availability": "tiers:starter_monthly,pro_monthly,business_monthly",
     },
     "meta_ads": {
         "label": "Meta Ads Integration",
         "route": "/insights",
-        "availability": "feature:performance_tracking",
+        "availability": "tiers:starter_monthly,pro_monthly,business_monthly",
     },
+    "campaign_intelligence": {"label": "Campaign Intelligence", "route": "/insights", "availability": "tiers:starter_monthly,pro_monthly,business_monthly"},
     "performance_intelligence": {
         "label": "Performance Intelligence",
         "route": "/insights",

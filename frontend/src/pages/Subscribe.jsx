@@ -1,18 +1,18 @@
 // src/pages/Subscribe.jsx
 import React, {
-  useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
 import { useAuth } from "../AuthProvider";
+import useProTrialEligibility from "../hooks/useProTrialEligibility";
+import { planAccess } from "../utils/planAccess";
 import {
   doc,
   onSnapshot,
   getFirestore,
-  updateDoc,
-  deleteField
+  updateDoc
 } from "firebase/firestore";
 import {
   createCheckoutSession,
@@ -133,7 +133,7 @@ const PLAN_OPTIONS = [
   },
   {
     id: "trial_monthly",
-    label: "Trial",
+    label: "Basic",
     price: 9.99,
     eyebrow: "Explore AdGen",
     description:
@@ -164,7 +164,9 @@ const PLAN_OPTIONS = [
     brands: "1 Brand Kit",
     storage: "10 GB storage",
     features: [
-      "Everything in Trial",
+      "Everything in Basic",
+      "Google Ads & Meta Ads integrations",
+      "3 Campaign Intelligence analyses per billing cycle",
       "Creative Optimizer",
       "Higher generation limits",
       "Brand-aware defaults",
@@ -219,12 +221,14 @@ const PLAN_OPTIONS = [
 const ALLOWED_TIERS = new Set(PLAN_OPTIONS.map((plan) => plan.id));
 
 export default function Subscribe() {
-  const { currentUser, stripe } = useAuth();
+  const { currentUser, stripe, profileLoading } = useAuth();
+  const eligibility = useProTrialEligibility(currentUser, profileLoading, stripe);
+  const [freeTrial, setFreeTrial] = useState(() => new URLSearchParams(window.location.search).get("freeTrial") === "1");
   const [status, setStatus] = useState("checking");
   const [stripeInfo, setStripeInfo] = useState(null);
   const [error, setError] = useState("");
   const [syncing, setSyncing] = useState(false);
-  const [tier, setTier] = useState("free");
+  const [tier, setTier] = useState(() => { const requested = new URLSearchParams(window.location.search).get("tier"); return ALLOWED_TIERS.has(requested) ? requested : "free"; });
   const [checkoutLoading, setCheckoutLoading] = useState(false);
   const [checkoutAbandoned, setCheckoutAbandoned] = useState(false);
   const [summaryDocked, setSummaryDocked] = useState(false);
@@ -260,6 +264,7 @@ export default function Subscribe() {
 
     if (requestedTier && ALLOWED_TIERS.has(requestedTier)) {
       setTier(requestedTier);
+      setFreeTrial(requestedTier === "pro_monthly" && params.get("freeTrial") === "1");
     }
   }, [params]);
 
@@ -324,10 +329,8 @@ export default function Subscribe() {
       ref,
       (snapshot) => {
         const data = snapshot.data();
-        const nextStatus =
-          data?.stripe?.status ||
-          data?.subscriptionStatus ||
-          "inactive";
+        const access = planAccess(data);
+        const nextStatus = data?.stripe?.status === "pending" ? "pending" : access.status;
 
         setStatus(nextStatus);
         setStripeInfo(data?.stripe || null);
@@ -347,9 +350,7 @@ export default function Subscribe() {
             Boolean(storedTarget);
 
           const confirmedTier =
-            data?.stripe?.tier ||
-            data?.tier ||
-            null;
+            access.tier;
 
           const confirmedPlan = confirmedTier
             ? PLAN_OPTIONS.find((plan) => plan.id === confirmedTier)
@@ -357,9 +358,15 @@ export default function Subscribe() {
 
           const paidCheckoutConfirmed =
             completedCheckout &&
+            nextStatus === "active" &&
             confirmedPlan &&
             confirmedPlan.id !== "free";
 
+          if (completedCheckout && access.trialing) {
+            localStorage.removeItem("adgen_post_checkout_redirect");
+            navigate("/insights", { replace: true });
+            return;
+          }
           if (!purchaseFiredRef.current && paidCheckoutConfirmed) {
             purchaseFiredRef.current = true;
 
@@ -491,25 +498,6 @@ export default function Subscribe() {
     anchor.remove();
   };
 
-  const clearAbandonedCheckout = useCallback(async () => {
-    if (!currentUser) return;
-
-    // Only clean an unfinished checkout.
-    if (stripeInfo?.status !== "pending") return;
-
-    // Do not remove information from a previously confirmed paid plan.
-    if (stripeInfo?.tier) return;
-
-    try {
-      await updateDoc(doc(db, "users", currentUser.uid), {
-        "stripe.status": deleteField(),
-        "stripe.requestedTier": deleteField(),
-      });
-    } catch (cleanupError) {
-      console.error("Failed to clear abandoned checkout:", cleanupError);
-    }
-  }, [currentUser, stripeInfo?.status, stripeInfo?.tier]);
-
   useEffect(() => {
   const handleWindowFocus = () => {
     if (status !== "pending" || success || sessionId) return;
@@ -518,7 +506,7 @@ export default function Subscribe() {
       setCheckoutAbandoned(true);
       setSyncing(false);
       localStorage.removeItem("adgen_post_checkout_redirect");
-      void clearAbandonedCheckout();
+
     }, 500);
   };
 
@@ -531,17 +519,20 @@ export default function Subscribe() {
   status,
   success,
   sessionId,
-  clearAbandonedCheckout,
 ]);
 
-    useEffect(() => {
-    if (!canceled) return;
+  useEffect(() => {
+    if (canceled) {
+      localStorage.removeItem("adgen_post_checkout_redirect");
+      setCheckoutAbandoned(true);
+    }
+  }, [canceled]);
 
-    void clearAbandonedCheckout();
-  }, [canceled, clearAbandonedCheckout]);
-
-  const handlePlanSelect = (planId) => {
+  const handlePlanSelect = (planId, trialChoice) => {
     setTier(planId);
+    // Clicking the already-selected Pro card must not clear the trial choice.
+    setFreeTrial((previous) => planId === "pro_monthly" &&
+      (typeof trialChoice === "boolean" ? trialChoice : tier === planId && previous));
 
     if (
       typeof window !== "undefined" &&
@@ -594,6 +585,10 @@ export default function Subscribe() {
       return;
     }
 
+    if (freeTrial && (tier !== "pro_monthly" || !eligibility.eligible)) {
+      setError("The Pro free trial is not available for this account. Choose a regular paid plan instead.");
+      return;
+    }
     setError("");
     setCheckoutAbandoned(false);
     setCheckoutLoading(true);
@@ -622,9 +617,11 @@ export default function Subscribe() {
         email: currentUser.email,
         tier,
         token,
+        freeTrial,
       });
 
-      openInNewTab(url);
+      if (freeTrial) window.location.assign(url);
+      else openInNewTab(url);
     } catch (checkoutError) {
       console.error(checkoutError);
       localStorage.removeItem("adgen_post_checkout_redirect");
@@ -684,8 +681,10 @@ export default function Subscribe() {
     status === "trialing" ||
     status === "past_due";
 
-  const planSelectionDisabled =
-    showSpinner || (isActive && !upgradeMode);
+  const planSelectionDisabled = showSpinner || checkoutLoading || (isActive && !upgradeMode);
+  const showProTrialOffer = eligibility.eligible && (!isActive || upgradeMode);
+  const trialSelected = tier === "pro_monthly" && freeTrial && eligibility.eligible;
+  const trialUnavailable = tier === "pro_monthly" && freeTrial && !eligibility.eligible;
 
   if (!currentUser) {
     return (
@@ -758,8 +757,7 @@ export default function Subscribe() {
               <div>
                 <span>Checkout not completed</span>
                 <p>
-                  No payment was made. You can select any plan and open a new
-                  secure checkout whenever you are ready.
+                  No payment was made. Resume the same checkout or wait for the previous checkout reservation to expire before choosing a different plan.
                 </p>
               </div>
 
@@ -809,13 +807,22 @@ export default function Subscribe() {
               </span>
               <h2>{selectedPlan.label}</h2>
               <p>
-                {selectedPlan.price === 0
+                {trialSelected ? "$0 today · 10-day Pro trial" : selectedPlan.price === 0
                   ? "No credit card required."
                   : `$${selectedPlan.price.toFixed(2)} per month · billed monthly`}
               </p>
             </div>
 
             <div className="subscribe-v2-summary-actions">
+              {tier === "pro_monthly" && showProTrialOffer && (
+                <label className="subscribe-v2-trial-choice">
+                  <input type="checkbox" checked={freeTrial} onChange={(event) => setFreeTrial(event.target.checked)} disabled={showSpinner || checkoutLoading} />
+                  <span>Start with a 10-day free trial instead of paying today.</span>
+                </label>
+              )}
+              {trialSelected && <p className="subscribe-v2-trial-disclosure">Card required. $0 subscription charge today, then $79.99/month plus applicable tax unless canceled before the trial ends. Includes 5 images, 1 video credit, 3 Optimizer runs, 10 campaign analyses, 1 Brand Kit and 2 GB storage during the trial.</p>}
+              {trialUnavailable && <div className="subscribe-v2-trial-disclosure">{eligibility.loading ? "Checking trial eligibility…" : "The free trial is not available for this account."}{!eligibility.loading && <button type="button" className="subscribe-v2-secondary" onClick={() => setFreeTrial(false)}>Choose regular paid Pro instead</button>}</div>}
+
               {!isActive || upgradeMode ? (
                 <button
                   type="button"
@@ -825,14 +832,14 @@ export default function Subscribe() {
                       ? activateFreePlan
                       : startSubscription
                   }
-                  disabled={showSpinner || checkoutLoading}
+                  disabled={showSpinner || checkoutLoading || trialUnavailable}
                 >
                   <span>
                     {tier === "free"
                     ? "Start Free"
                     : checkoutLoading
                       ? "Opening checkout…"
-                      : "Continue to Secure Checkout"}
+                      : trialSelected ? "Start 10-Day Free Trial" : "Continue to Secure Checkout"}
                   </span>
 
                   {!checkoutLoading && <ArrowRight size={18} />}
@@ -864,9 +871,10 @@ export default function Subscribe() {
             </div>
           </div>
 
-          <div className="subscribe-v2-grid" role="radiogroup" aria-label="Subscription plans">
+          <div className="subscribe-v2-grid" role="group" aria-label="Subscription plans">
             {PLAN_OPTIONS.map((plan, index) => {
               const selected = plan.id === tier;
+              const hasTrialOffer = plan.id === "pro_monthly" && showProTrialOffer;
 
               return (
                 <article
@@ -880,48 +888,67 @@ export default function Subscribe() {
                     .filter(Boolean)
                     .join(" ")}
                   style={{ "--plan-delay": `${index * 80}ms` }}
-                  role="radio"
-                  aria-checked={selected}
-                  aria-disabled={planSelectionDisabled}
-                  tabIndex={planSelectionDisabled ? -1 : 0}
+                  aria-labelledby={`subscribe-plan-${plan.id}`}
                   onClick={() => {
                     if (!planSelectionDisabled) {
-                      handlePlanSelect(plan.id);
-                    }
-                  }}
-                  onKeyDown={(event) => {
-                    if (planSelectionDisabled) return;
-
-                    if (event.key === "Enter" || event.key === " ") {
-                      event.preventDefault();
                       handlePlanSelect(plan.id);
                     }
                   }}
                 >
                   <div className="subscribe-v2-card-glow" aria-hidden="true" />
 
-                  <div
+                  <button
+                    type="button"
                     className="subscribe-v2-card-select"
-                    aria-hidden="true"
+                    aria-label={`Choose ${plan.label}`}
+                    aria-pressed={selected && !(hasTrialOffer && trialSelected)}
+                    disabled={planSelectionDisabled}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      handlePlanSelect(plan.id, hasTrialOffer ? false : undefined);
+                    }}
                   >
-                    <span className="subscribe-v2-radio">
+                    <span className="subscribe-v2-radio" aria-hidden="true">
                       <i />
                     </span>
 
-                    <span>{selected ? "Selected plan" : `Choose ${plan.label}`}</span>
-                  </div>
+                    <span>{selected && !(hasTrialOffer && trialSelected) ? (hasTrialOffer ? "Paid Pro selected" : "Selected plan") : `Choose ${plan.label}`}</span>
+                  </button>
+
+                  {hasTrialOffer && (
+                    <button
+                      type="button"
+                      className="subscribe-v2-pro-trial-button is-trial subscribe-v2-pro-trial-top"
+                      aria-pressed={selected && trialSelected}
+                      disabled={planSelectionDisabled}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        handlePlanSelect(plan.id, true);
+                      }}
+                    >
+                      {selected && trialSelected && <Check size={14} aria-hidden="true" />}
+                      {selected && trialSelected ? "Free trial selected" : "Choose 10-day free trial"}
+                    </button>
+                  )}
 
                   <span className="subscribe-v2-card-eyebrow">
                     {plan.eyebrow}
                   </span>
 
                   <div className="subscribe-v2-card-head">
-                    <h2>{plan.label}</h2>
+                    <h2 id={`subscribe-plan-${plan.id}`}>{plan.label}</h2>
 
                     {plan.featured && (
                       <span className="subscribe-v2-popular">Recommended</span>
                     )}
                   </div>
+
+                  {hasTrialOffer && (
+                    <span className="subscribe-v2-pro-trial-badge">
+                      <Sparkles size={13} aria-hidden="true" />
+                      10-day free trial available
+                    </span>
+                  )}
 
                   <p className="subscribe-v2-card-description">
                     {plan.description}
@@ -931,6 +958,17 @@ export default function Subscribe() {
                     <strong>${plan.price.toFixed(2)}</strong>
                     <span>/ month</span>
                   </div>
+
+                  {hasTrialOffer && (
+                    <div className="subscribe-v2-pro-trial-offer" onClick={(event) => event.stopPropagation()}>
+                      <strong>Try Pro free for 10 days</strong>
+                      <p>$0 subscription charge today. Then $79.99/month plus applicable tax. Card required. Cancel before the trial ends to avoid being charged.</p>
+                      <p className="subscribe-v2-pro-trial-allowances">
+                        <b>Trial includes:</b> 5 images, 1 video credit, 3 Optimizer runs, 10 campaign analyses, 1 Brand Kit and 2 GB storage.
+                      </p>
+                      <p className="subscribe-v2-pro-trial-paid-note">Full paid allowances below unlock after successful payment.</p>
+                    </div>
+                  )}
 
                   <div className="subscribe-v2-usage">
                     <span>{plan.images}</span>

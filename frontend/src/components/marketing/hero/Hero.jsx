@@ -6,7 +6,7 @@ import MarketingButton from "../actions/MarketingButton";
 
 import { trackEvent } from "../../../analytics/tracking";
 
-export default function Hero() {
+export default function Hero({ showTrial = false, onStartTrial }) {
   return (
     <Section
       size="xl"
@@ -18,30 +18,36 @@ export default function Hero() {
 
       <div className="adgen-marketing-hero-content">
         <p className="adgen-marketing-hero-eyebrow">
-          THE CREATIVE PLATFORM THAT LEARNS WHAT WORKS
+          THE CONNECTED ADVERTISING INTELLIGENCE PLATFORM
         </p>
 
         <h1>
           <span className="marketing-hero-line marketing-hero-line-primary">
-            Create better ads. Learn from every campaign.
+            Create better ads.
           </span>
 
           <span className="marketing-hero-line marketing-hero-line-secondary">
-            Create, measure, and improve in one connected workspace.
+            Make smarter campaign decisions.
           </span>
         </h1>
 
         <p className="adgen-marketing-hero-description">
-          Most AI creative tools generate an ad and stop there. ADGen helps you create campaign-ready ads, understand what is driving performance, identify what deserves attention, and improve every campaign that follows.
+          Connect your Google Ads and Meta Ads accounts, discover what is driving performance, and turn real campaign insights into your next image or video ad.
         </p>
 
         <p className="adgen-marketing-hero-description-small">
-          Now analyzes campaign data from Google Ads, Meta Ads, and your Creative Library to improve future assets (Pro and Business plans).
+          Campaign Intelligence identifies what deserves attention. Performance Intelligence uses qualified results to guide future creative. Explore both on Pro.
         </p>
 
         <div className="adgen-marketing-hero-actions">
+          {showTrial && (
+            <MarketingButton size="lg" onClick={onStartTrial}>
+              Start 10-Day Pro Trial
+            </MarketingButton>
+          )}
           <MarketingButton
             href="/subscribe"
+            variant={showTrial ? "secondary" : "primary"}
             size="lg"
             onClick={() =>
               trackEvent("start_free_click", {
@@ -56,24 +62,29 @@ export default function Hero() {
             Explore the platform
           </MarketingButton>
         </div>
-        <p className="adgen-marketing-hero-description">✓ 2 free image generations · ✓ 1 free video credit · ✓ No credit card required</p>
+        {showTrial && (
+          <p className="adgen-marketing-hero-description-small adgen-trial-disclosure">
+            Eligible new subscribers only. Card required. $0 subscription charge today, then $79.99/month plus applicable tax unless canceled before the trial ends.
+          </p>
+        )}
+        <p className="adgen-marketing-hero-description-small adgen-free-disclosure">Free plan: 2 lifetime image generations · 1 lifetime video credit · No credit card required</p>
         <div
           className="adgen-marketing-hero-proof"
           aria-label="ADGen platform benefits"
         >
           <span>
             <i aria-hidden="true" />
-            Brand-aware creative
+            Campaign Intelligence
           </span>
 
           <span>
             <i aria-hidden="true" />
-            Image, video, and copy
+            Performance Intelligence on Pro
           </span>
 
           <span>
             <i aria-hidden="true" />
-            Performance & Campaign Intelligence on Pro
+            Brand-aware image, video, and copy
           </span>
         </div>
       </div>

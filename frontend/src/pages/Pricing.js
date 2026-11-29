@@ -7,6 +7,7 @@ import Reveal from "../components/motion/Reveal";
 import MarketingButton from "../components/marketing/actions/MarketingButton";
 
 import { trackEvent } from "../analytics/tracking";
+import useProTrialEligibility from "../hooks/useProTrialEligibility";
 import CreditPackModal from "../components/billing/CreditPackModal";
 
 const TIERS = [
@@ -16,7 +17,7 @@ const TIERS = [
     price: "$0",
     eyebrow: "Get started",
     description:
-      "Try ADGen MCM with 2 image generations and 1 video credit lifetime. No credit card required.",
+      "Explore ADGen and create your first image and video ads with no payment required.",
     images: "2 lifetime",
     videos: "1 lifetime",
     optimizer: "—",
@@ -36,17 +37,17 @@ const TIERS = [
   },
   {
     id: "trial_monthly",
-    name: "Trial",
+    name: "Basic",
     price: "$9.99",
-    eyebrow: "Explore the platform",
+    eyebrow: "Create",
     description:
-      "A low-friction way to experience ADGen's full creative workflow with real image and video generation.",
+      "Create professional image and video ads with a consistent brand identity.",
     images: "10",
     videos: "3",
     optimizer: "—",
     brands: "1",
     storage: "2 GB",
-    cta: "Start Trial",
+    cta: "Choose Basic",
     href: "/subscribe?tier=trial_monthly",
     includes: [
       "Image generation",
@@ -61,9 +62,9 @@ const TIERS = [
     id: "starter_monthly",
     name: "Starter",
     price: "$34.99",
-    eyebrow: "For growing creators",
+    eyebrow: "Create & analyze",
     description:
-      "For freelancers, small businesses, and operators who need a dependable monthly creative workflow.",
+      "Create more ads, connect Google Ads or Meta Ads, and identify campaign improvement opportunities.",
     images: "40",
     videos: "6",
     optimizer: "10",
@@ -72,7 +73,9 @@ const TIERS = [
     cta: "Choose Starter",
     href: "/subscribe?tier=starter_monthly",
     includes: [
-      "Everything in Trial",
+      "Everything in Basic",
+      "Google Ads OR Meta Ads (one platform at a time)",
+      "3 Campaign Intelligence analyses per billing cycle",
       "Creative Optimizer",
       "Higher image generation limits",
       "More premium video credits",
@@ -85,9 +88,9 @@ const TIERS = [
     id: "pro_monthly",
     name: "Pro",
     price: "$79.99",
-    eyebrow: "Most popular",
+    eyebrow: "Create, analyze & improve",
     description:
-      "For active advertisers who want ADGen to learn from campaign performance and improve future creative.",
+      "Connect both ad platforms, uncover campaign insights, and use real performance data to guide creative decisions.",
     images: "100",
     videos: "14",
     optimizer: "20",
@@ -100,7 +103,8 @@ const TIERS = [
       "Everything in Starter",
       "Performance Intelligence",
       "Campaign Intelligence",
-      "Manual tracking, Google Ads, Meta Ads",
+      "Connect both Google Ads and Meta Ads",
+      "Manual performance tracking",
       "Creative DNA",
       "Unified Campaign Reporting",
       "Future generation guidance",
@@ -111,9 +115,9 @@ const TIERS = [
     id: "business_monthly",
     name: "Business",
     price: "$199.99",
-    eyebrow: "For teams and agencies",
+    eyebrow: "Scale",
     description:
-      "Higher limits, more brands, and deeper Performance Intelligence for multi-brand and high-volume workflows.",
+      "Scale creative production and advertising intelligence across multiple brands with expanded limits and priority support.",
     images: "250",
     videos: "32",
     optimizer: "75",
@@ -140,15 +144,16 @@ const COMPARISON_ROWS = [
   ["Creative storage", "250 MB", "2 GB", "10 GB", "50 GB", "200 GB"],
   ["Image generation", true, true, true, true, true],
   ["Ad copy generation", true, true, true, true, true],
-  ["Video generation", false, true, true, true, true],
+  ["Video generation", "One 6-second video", true, true, true, true],
   ["Creative Studio", false, true, true, true, true],
   ["Creative Library", false, true, true, true, true],
   ["Brand Kit", false, true, true, true, true],
   ["Manual performance tracking", false, false, false, true, true],
-  ["Google Ads integration", false, false, false, true, true],
-  ["Meta Ads integration", false, false, false, true, true],
+  ["Google Ads integration", false, false, "Either platform", true, true],
+  ["Meta Ads integration", false, false, "Either platform", true, true],
+  ["Advertising platforms connected at once", "—", "—", "1", "2", "2"],
   ["Performance Intelligence", false, false, false, true, true],
-  ["Campaign Intelligence", false, false, false, true, true],
+  ["Campaign Intelligence", false, false, "3 / cycle", true, true],
   ["Unified Campaign Reporting", false, false, false, true, true],
   ["Creative DNA", false, false, false, true, true],
   ["Priority generation", false, false, false, false, true],
@@ -158,7 +163,7 @@ const FAQS = [
   {
     question: "What is Performance & Campaign Intelligence?",
     answer:
-      "Performance & Campaign Intelligence are available on Pro and Business plans. It uses qualified manual tracking, Google & Meta Ads results to build Creative DNA & Campaign Analyisis to guide future image and video generations. ",
+      "Campaign Intelligence helps you understand what is working and identify campaign improvement opportunities. Performance Intelligence uses qualified creative performance patterns to guide future image and video ads. Starter includes 3 campaign analyses per billing cycle; Pro and Business also unlock Performance Intelligence, Creative DNA and Unified Reporting.",
   },
   {
     question: "How does Performance Intelligence work?",
@@ -168,7 +173,7 @@ const FAQS = [
   {
     question: "How does Campaign Intelligence work?",
     answer:
-      "Campaign Intelligence reviews your running Google & Meta campaigns to provide health updates and possible optimizations to maximize performance and ROI.",
+      "Campaign Intelligence reviews connected advertising campaigns, identifies issues and opportunities, and explains suggested improvements. Starter supports Google Ads or Meta Ads, one platform at a time; Pro and Business support both.",
   },
   {
     question: "What counts as a video credit?",
@@ -196,6 +201,10 @@ const FAQS = [
       "New uploads and generations pause until you free storage or upgrade. Existing assets remain available.",
   },
   {
+    question: "How does the Pro free trial work?",
+    answer: "Eligible users can choose a 10-day monthly Pro trial with a card on file. No subscription charge is due during the trial. After 10 days, the subscription renews at $79.99/month plus applicable tax unless canceled before expiration in My Account. The trial includes 5 images, 1 video credit, 3 Optimizer runs, 10 campaign analyses, 1 Brand Kit and 2 GB storage. Full paid allowances begin after successful payment.",
+  },
+  {
     question: "Can I cancel anytime?",
     answer:
       "Yes. There are no long-term contracts, and subscription management is handled securely through Stripe.",
@@ -216,15 +225,17 @@ function CheckCell({ value }) {
 
 export default function Pricing() {
   const navigate = useNavigate();
-  const { currentUser } = useAuth();
+  const { currentUser, stripe, profileLoading } = useAuth();
+  const eligibility = useProTrialEligibility(currentUser, profileLoading, stripe);
+  const showTrial = !currentUser || eligibility.eligible;
   const [creditPacksOpen, setCreditPacksOpen] = useState(false);
 
   useEffect(() => {
     trackEvent("view_pricing");
   }, []);
 
-  const getSubscribeDestination = (tier) => {
-    const search = `?upgrade=1&tier=${encodeURIComponent(tier.id)}`;
+  const getSubscribeDestination = (tier, freeTrial = false) => {
+    const search = `?upgrade=1&tier=${encodeURIComponent(tier.id)}${freeTrial ? "&freeTrial=1" : ""}`;
 
     if (currentUser) {
       return {
@@ -244,8 +255,8 @@ export default function Pricing() {
     };
   };
 
-  const openTier = (tier) => {
-    navigate(getSubscribeDestination(tier));
+  const openTier = (tier, freeTrial = false) => {
+    navigate(getSubscribeDestination(tier, freeTrial));
   };
 
   return (
@@ -300,6 +311,7 @@ export default function Pricing() {
                     openTier(tier);
                   }}
                   onKeyDown={(event) => {
+                    if (event.target !== event.currentTarget) return;
                     if (event.key === "Enter" || event.key === " ") {
                       event.preventDefault();
                       openTier(tier);
@@ -330,6 +342,15 @@ export default function Pricing() {
                     <span>{tier.id === "free" ? "forever" : "/ month"}</span>
                   </div>
 
+                  {tier.id === "pro_monthly" && showTrial && (
+                    <div className="pricing-v2-trial-offer">
+                      <MarketingButton size="lg" variant="primary" className="pricing-v2-card-cta" onClick={(event) => { event.stopPropagation(); openTier(tier, true); }}>
+                        Start 10-Day Free Trial
+                      </MarketingButton>
+                      <p>Eligible new subscribers only. Card required. $0 subscription charge today, then $79.99/month plus applicable tax unless canceled before the trial ends.</p>
+                      <p>Trial includes 5 images, 1 video credit, 3 Optimizer runs, 10 campaign analyses, 1 Brand Kit and 2 GB storage. Full paid limits apply after successful payment.</p>
+                    </div>
+                  )}
                   <MarketingButton
                     onClick={(event) => {
                       event.preventDefault();
@@ -337,10 +358,10 @@ export default function Pricing() {
                       openTier(tier);
                     }}
                     size="lg"
-                    variant={tier.highlighted ? "primary" : "secondary"}
+                    variant={tier.highlighted && !showTrial ? "primary" : "secondary"}
                     className="pricing-v2-card-cta"
                   >
-                    {tier.cta}
+                    {tier.id === "pro_monthly" && showTrial ? "Subscribe Now" : tier.cta}
                   </MarketingButton>
 
                   <div className="pricing-v2-metrics">
@@ -411,12 +432,10 @@ export default function Pricing() {
             <div className="pricing-v2-story-head">
               <span className="pricing-v2-pill">One connected platform</span>
 
-              <h2>Start with creation. Add campaign learning when you need it.</h2>
+              <h2>From campaign insights to better creative.</h2>
 
               <p>
-                Free, Trial, and Starter support creative production. Pro and
-                Business add Performance Intelligence, Google Ads integration,
-                Creative DNA, and future generation guidance.
+                Free and Basic support creative production. Starter adds Google Ads OR Meta Ads (one platform at a time) and 3 Campaign Intelligence analyses per billing cycle. Pro and Business connect both platforms and add Performance Intelligence, Unified Reporting and Creative DNA.
               </p>
             </div>
           </Reveal>
@@ -424,9 +443,9 @@ export default function Pricing() {
           <div className="pricing-v2-story-grid">
             {[
               ["Create", "Generate campaign-ready images, video, copy, hooks, and calls to action."],
-              ["Stay consistent", "Apply your Brand Kit across every creative workflow."],
-              ["Refine", "Polish assets in Creative Studio without leaving the platform."],
-              ["Learn", "Use qualified campaign results to build Creative DNA and guide future generations."],
+              ["Campaign Intelligence", "Understand what is working: identify campaign issues, performance trends and opportunities."],
+              ["Refine", "Use your Brand Kit, Creative Studio and Optimizer to prepare consistent creative."],
+              ["Performance Intelligence", "Apply what you learn: use qualified results to build Creative DNA and guide future generations."],
             ].map(([title, text], index) => (
               <Reveal key={title} delay={index * 80}>
                 <article className="pricing-v2-story-card">
@@ -518,18 +537,23 @@ export default function Pricing() {
           <Reveal>
             <span className="pricing-v2-final-pill">Ready to create better ads?</span>
 
-            <h2>Build better creative without rebuilding your workflow.</h2>
+            <h2>Turn your next campaign into a smarter creative decision.</h2>
 
             <p>
-              Bring your brand, image generation, video, copy, optimization,
-              asset management, and Performance Intelligence into one platform.
+              Discover campaign opportunities, learn from real advertising performance,
+              and create your next image or video ad in one connected platform.
             </p>
 
             <div className="pricing-v2-final-actions">
+              {showTrial && (
+                <MarketingButton size="lg" className="pricing-v2-final-primary" onClick={() => openTier(TIERS.find((tier) => tier.id === "pro_monthly"), true)}>
+                  Start 10-Day Pro Trial
+                </MarketingButton>
+              )}
               <MarketingButton
                 href="/login"
                 size="lg"
-                className="pricing-v2-final-primary"
+                className={showTrial ? "pricing-v2-final-secondary" : "pricing-v2-final-primary"}
               >
                 Start free
               </MarketingButton>
@@ -543,6 +567,7 @@ export default function Pricing() {
                 Explore the platform
               </MarketingButton>
             </div>
+            {showTrial && <p className="pricing-v2-final-trial-note">Eligible new subscribers only. Card required. $0 subscription charge today, then $79.99/month plus applicable tax unless canceled before the trial ends.</p>}
           </Reveal>
         </div>
       </section>

@@ -86,7 +86,9 @@ def calculate_scores(profile: Dict[str, Any]) -> ScoreResult:
 
     if stripe_status == "past_due":
         commercial_state = "payment_attention"
-    elif stripe_status in {"active", "trialing"} and tier != "free":
+    elif stripe_status == "trialing" and tier == "pro_monthly":
+        commercial_state = "trialing"
+    elif stripe_status == "active" and tier != "free":
         commercial_state = "paid"
     elif stripe_status == "canceled":
         commercial_state = "canceled"

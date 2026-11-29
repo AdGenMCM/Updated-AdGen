@@ -947,3 +947,71 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* Pro trial and limited campaign analysis information */
+.acct-v2-trial-note {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin-top: 14px;
+  padding: 18px 20px;
+  border: 1px solid rgba(167, 139, 250, 0.17);
+  border-radius: 17px;
+  background: rgba(2, 6, 23, 0.22);
+  color: #cbd5e1;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.acct-v2-trial-active {
+  background: linear-gradient(135deg, rgba(124, 58, 237, 0.10), rgba(2, 6, 23, 0.22));
+}
+.acct-v2-trial-heading {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+.acct-v2-trial-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid rgba(139, 92, 246, 0.22);
+  border-radius: 12px;
+  background: rgba(124, 58, 237, 0.12);
+  color: #a78bfa;
+}
+.acct-v2-trial-note h3 {
+  margin: 0;
+  color: #f8fafc;
+  font-size: 15px;
+  font-weight: 750;
+}
+.acct-v2-trial-note p { margin: 0; }
+.acct-v2-trial-note .acct-v2-trial-countdown {
+  margin-top: 3px;
+  color: #c4b5fd;
+  font-size: 12px;
+  font-weight: 650;
+}
+.acct-v2-trial-note p strong { color: #e2e8f0; }
+.acct-v2-trial-note .acct-v2-secondary {
+  justify-self: start;
+  margin-top: 2px;
+  border-color: rgba(167, 139, 250, 0.25);
+  color: #c4b5fd;
+}
+.acct-v2-analysis-note {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 3px 12px;
+  border-color: rgba(148, 163, 184, 0.12);
+  padding: 14px 20px;
+}
+.acct-v2-analysis-note > span { font-weight: 700; }
+.acct-v2-analysis-note > strong { color: #c4b5fd; font-size: 15px; }
+.acct-v2-analysis-note > p { grid-column: 1 / -1; color: #94a3b8; font-size: 12px; }
+@media (max-width: 700px) {
+  .acct-v2-trial-note { padding: 14px; }
+  .acct-v2-trial-note .acct-v2-secondary { width: 100%; }
+}

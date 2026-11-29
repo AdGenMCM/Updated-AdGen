@@ -20,6 +20,9 @@ from .service import (
     fetch_reporting_dimensions,
     sync_creative_performance,
 )
+from auth_helpers import get_db
+from integrations.platform_policy import require_platform, status_fields
+from customer_intelligence.trial_events import milestone
 from .store import (
     consume_oauth_state,
     create_oauth_state,
@@ -68,10 +71,14 @@ def _meta_error(exc: requests.HTTPError, fallback: str):
 
 @router.get("/status")
 def meta_ads_status(user=Depends(require_meta_ads_user)):
+    policy = status_fields(user, "meta_ads")
+    if policy["platformBlocked"]:
+        return {**policy, "connected": "meta_ads" in policy["connectedPlatforms"]}
     settings = get_settings()
     connection = get_connection(user["uid"]) or {}
 
     return {
+        **policy,
         "connected": connection.get("status") == "connected",
         "metaUserId": connection.get("metaUserId"),
         "metaName": connection.get("metaName"),
@@ -102,6 +109,7 @@ def meta_ads_status(user=Depends(require_meta_ads_user)):
 
 @router.post("/oauth/start", response_model=OAuthStartResponse)
 def start_meta_ads_oauth(user=Depends(require_meta_ads_user)):
+    require_platform(user, "meta_ads")
     try:
         state = create_oauth_state(user["uid"])
         return {"authorizationUrl": authorization_url(state)}
@@ -151,6 +159,7 @@ def meta_ads_oauth_callback(
             meta_email=identity.get("email"),
         )
 
+        milestone(get_db(), uid, "integration.meta_ads_connected", metadata={"platform": "meta_ads"})
         return _frontend_redirect(meta_ads="connected")
     except requests.HTTPError as exc:
         print(
@@ -172,6 +181,7 @@ def meta_ads_oauth_callback(
 
 @router.get("/accounts")
 def meta_ads_accounts(user=Depends(require_meta_ads_user)):
+    require_platform(user, "meta_ads")
     if not get_connection(user["uid"]):
         raise HTTPException(status_code=409, detail="Meta Ads is not connected.")
 
@@ -195,6 +205,7 @@ def choose_meta_ads_account(
     payload: SelectAdAccountBody,
     user=Depends(require_meta_ads_user),
 ):
+    require_platform(user, "meta_ads")
     if not get_connection(user["uid"]):
         raise HTTPException(status_code=409, detail="Meta Ads is not connected.")
 
@@ -224,6 +235,7 @@ def choose_meta_ads_account(
         account_status=account.get("accountStatus"),
     )
 
+    milestone(get_db(), user["uid"], "ad_account_connected", metadata={"platform": "meta_ads"})
     return {"ok": True, **account}
 
 
@@ -234,6 +246,7 @@ def sync_meta_ads_campaigns(
     end_date: str | None = Query(default=None),
     user=Depends(require_meta_ads_user),
 ):
+    require_platform(user, "meta_ads")
     connection = get_connection(user["uid"]) or {}
     if connection.get("status") != "connected":
         raise HTTPException(status_code=409, detail="Meta Ads is not connected.")
@@ -329,6 +342,7 @@ def sync_meta_ads_creatives(
     end_date: str | None = Query(default=None),
     user=Depends(require_meta_ads_user),
 ):
+    require_platform(user, "meta_ads")
     connection = get_connection(user["uid"]) or {}
     if connection.get("status") != "connected":
         raise HTTPException(status_code=409, detail="Meta Ads is not connected.")
@@ -358,6 +372,7 @@ def meta_ads_creatives(
     limit: int = Query(default=500, ge=1, le=1000),
     user=Depends(require_meta_ads_user),
 ):
+    require_platform(user, "meta_ads")
     rows = list_creative_sync(user["uid"], limit=limit)
     return {"creatives": rows, "creativeCount": len(rows)}
 

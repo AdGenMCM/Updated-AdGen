@@ -1644,7 +1644,10 @@ def build_briefing(uid: str, date_range: str = "LAST_30_DAYS", platform_filter: 
             + "."
         )
 
-    pi_context = _performance_intelligence_context(uid)
+    from auth_helpers import get_db
+    from usage_caps import get_tier_and_status
+    tier, status = get_tier_and_status(get_db().collection("users").document(uid).get().to_dict() or {})
+    pi_context = _performance_intelligence_context(uid) if tier in {"pro_monthly", "business_monthly"} and status in {"active", "trialing"} else {"available": False}
 
     # Enrich creative-related recommendations with existing Performance
     # Intelligence traits without changing the underlying finding thresholds.

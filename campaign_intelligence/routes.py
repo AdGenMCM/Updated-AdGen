@@ -21,9 +21,15 @@ from integrations.meta_ads.store import (
 )
 
 from .auth import require_campaign_intelligence_user
+from integrations.platform_policy import filter_for_user, starter_state
+from .analysis_usage import reserve_analysis, refund_analysis
 from .models import CampaignAnalysisRequest, CampaignBriefingResponse
 from .service import build_briefing
 from .store import list_briefings
+from auth_helpers import get_db
+from customer_intelligence.trial_events import milestone
+from usage_caps import get_tier_and_status
+from trial_policy import trial_phase
 
 router = APIRouter(prefix="/campaign-intelligence", tags=["Campaign Intelligence"])
 
@@ -120,7 +126,18 @@ def campaign_intelligence_briefing(
     platforms: str = Query(default="all"),
     user=Depends(require_campaign_intelligence_user),
 ):
+    platforms = filter_for_user(user, platforms)
     try:
+        if not user.get("is_admin"):
+            data = get_db().collection("users").document(user["uid"]).get().to_dict() or {}
+            tier, _ = get_tier_and_status(data)
+            if tier == "starter_monthly" or trial_phase(data.get("stripe") or {}) == "trialing":
+                for row in list_briefings(user["uid"], limit=100):
+                    if row.get("dateRange") == date_range and row.get("platformFilter") == platforms:
+                        return row
+                return {"generatedAt": int(time.time()), "dateRange": date_range, "platformFilter": platforms,
+                        "headline": "Ready to analyze", "summary": "Select Analyze Campaigns to run your first analysis for this selection.",
+                        "topPriorityText": "No saved analysis yet.", "campaignsAnalyzed": 0}
         return build_briefing(user["uid"], date_range=date_range, platform_filter=platforms)
     except HTTPException:
         raise
@@ -134,39 +151,49 @@ def analyze_campaigns(
     payload: CampaignAnalysisRequest,
     user=Depends(require_campaign_intelligence_user),
 ):
-    uid = user["uid"]
-    date_range = payload.dateRange
-    platform_filter = payload.platforms
-    platform_results: list[dict[str, Any]] = []
+    platform_filter = filter_for_user(user, payload.platforms)
+    reservation = reserve_analysis(user)
+    try:
+        uid = user["uid"]
+        date_range = payload.dateRange
+        platform_results: list[dict[str, Any]] = []
 
-    selected = ["google_ads", "meta_ads"] if platform_filter == "all" else [platform_filter]
-    for platform in selected:
-        try:
-            result = _sync_google(uid, date_range) if platform == "google_ads" else _sync_meta(uid, date_range)
-            platform_results.append(result)
-        except Exception as exc:
-            print(f"CAMPAIGN INTELLIGENCE {platform} SYNC ERROR:", repr(exc), flush=True)
-            platform_results.append({
-                "platform": platform,
-                "status": "error",
-                "message": _error_text(exc),
-            })
+        selected = ["google_ads", "meta_ads"] if platform_filter == "all" else [platform_filter]
+        for platform in selected:
+            try:
+                result = _sync_google(uid, date_range) if platform == "google_ads" else _sync_meta(uid, date_range)
+                platform_results.append(result)
+            except Exception as exc:
+                print(f"CAMPAIGN INTELLIGENCE {platform} SYNC ERROR:", repr(exc), flush=True)
+                platform_results.append({
+                    "platform": platform,
+                    "status": "error",
+                    "message": _error_text(exc),
+                })
 
-    successful = [item for item in platform_results if item.get("status") == "success"]
-    if not successful:
-        connected_or_error = [item for item in platform_results if item.get("status") != "skipped"]
-        if connected_or_error:
-            # Keep the page usable and return the last stored briefing context alongside errors.
-            briefing = build_briefing(uid, date_range=date_range, platform_filter=platform_filter)
-            return {"ok": False, "partial": True, "platformResults": platform_results, "briefing": briefing}
+        successful = [item for item in platform_results if item.get("status") == "success"]
+        if not successful:
+            refund_analysis(reservation)
+            reservation = None
+            connected_or_error = [item for item in platform_results if item.get("status") != "skipped"]
+            if connected_or_error:
+                # Keep the page usable and return the last stored briefing context alongside errors.
+                return {"ok": False, "partial": True, "platformResults": platform_results, "briefing": None}
 
-    briefing = build_briefing(uid, date_range=date_range, platform_filter=platform_filter)
-    return {
-        "ok": all(item.get("status") != "error" for item in platform_results),
-        "partial": any(item.get("status") in {"error", "skipped"} for item in platform_results),
-        "platformResults": platform_results,
-        "briefing": briefing,
-    }
+        if not successful:
+            return {"ok": False, "partial": True, "platformResults": platform_results, "briefing": None}
+        briefing = build_briefing(uid, date_range=date_range, platform_filter=platform_filter)
+        if int(briefing.get("campaignsAnalyzed") or 0) > 0:
+            milestone(get_db(), uid, "first_campaign_analysis_completed", metadata={"platform": platform_filter, "campaignsAnalyzed": briefing.get("campaignsAnalyzed")})
+        return {
+            "ok": all(item.get("status") != "error" for item in platform_results),
+            "partial": any(item.get("status") in {"error", "skipped"} for item in platform_results),
+            "platformResults": platform_results,
+            "briefing": briefing,
+        }
+    except Exception:
+        refund_analysis(reservation)
+        raise
 
 
 @router.get("/history")
@@ -174,4 +201,8 @@ def campaign_intelligence_history(
     limit: int = Query(default=20, ge=1, le=100),
     user=Depends(require_campaign_intelligence_user),
 ):
-    return {"items": list_briefings(user["uid"], limit=limit)}
+    limited, connected = starter_state(user)
+    items = list_briefings(user["uid"], limit=limit)
+    if limited:
+        items = [row for row in items if len(connected) == 1 and row.get("platformFilter") == connected[0]]
+    return {"items": items}

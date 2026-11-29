@@ -12,7 +12,7 @@ from auth_helpers import get_db, require_user
 from admin_guard import is_admin
 from plan_config import get_limit
 from storage_utils import upload_bytes_to_firebase_storage
-from usage_caps import get_tier_and_status
+from usage_caps import get_tier_and_status, get_effective_limit
 
 router = APIRouter()
 
@@ -237,7 +237,7 @@ def list_brand_kits(authorization: str | None = Header(default=None)):
         kits.append(_serialize_doc(snap.id, snap.to_dict() or {}))
     kits.sort(key=lambda x: (not bool(x.get("isDefault")), str(x.get("name") or x.get("brandName") or "").lower()))
 
-    limit = get_limit(tier, "brand_kits")
+    limit = get_effective_limit(user_doc, tier, "brand_kits")
     admin = is_admin(claims)
     return {
         "items": kits,
@@ -267,28 +267,30 @@ def create_brand_kit(body: BrandKitCreate, authorization: str | None = Header(de
     user_ref = db.collection("users").document(uid)
     user_doc = user_ref.get().to_dict() or {}
     user_doc = ensure_brand_kit_migration(db, uid, user_doc)
-    tier, _status = get_tier_and_status(user_doc)
-    limit = get_limit(tier, "brand_kits")
-
-    count = sum(1 for _ in user_ref.collection("brand_kits").stream())
-    if not is_admin(claims) and count >= limit:
-        raise HTTPException(status_code=429, detail={"message": "You have reached your Brand Kit limit.", "used": count, "cap": limit, "upgradePath": "/account"})
-
+    admin = is_admin(claims)
     kit_id = uuid.uuid4().hex
     now = int(time.time())
-    payload = dict(body.data or {})
-    _validate_template_limit(payload, tier=tier, admin=is_admin(claims))
-    _validate_product_limit(payload, tier=tier, admin=is_admin(claims))
-    name = (body.name or payload.get("brandName") or f"Brand {count + 1}").strip()
-    is_first = count == 0
-    payload.update({"name": name, "createdAt": now, "updatedAt": now, "isDefault": is_first})
-    user_ref.collection("brand_kits").document(kit_id).set(payload)
-
-    update = {"brandKitCount": count + 1}
-    if is_first or not user_doc.get("defaultBrandKitId"):
-        update["defaultBrandKitId"] = kit_id
-    user_ref.set(update, merge=True)
-    return _serialize_doc(kit_id, payload)
+    @gc_firestore.transactional
+    def create(tx):
+        current = user_ref.get(transaction=tx).to_dict() or {}
+        tier, _status = get_tier_and_status(current)
+        limit = get_effective_limit(current, tier, "brand_kits")
+        count = sum(1 for _ in user_ref.collection("brand_kits").stream(transaction=tx))
+        if not admin and count >= limit:
+            raise HTTPException(status_code=429, detail={"message": "You have reached your Brand Kit limit.", "used": count, "cap": limit, "upgradePath": "/account"})
+        payload = dict(body.data or {})
+        _validate_template_limit(payload, tier=tier, admin=admin)
+        _validate_product_limit(payload, tier=tier, admin=admin)
+        name = (body.name or payload.get("brandName") or f"Brand {count + 1}").strip()
+        is_first = count == 0
+        payload.update({"name": name, "createdAt": now, "updatedAt": now, "isDefault": is_first})
+        tx.set(user_ref.collection("brand_kits").document(kit_id), payload)
+        update = {"brandKitCount": count + 1}
+        if is_first or not current.get("defaultBrandKitId"):
+            update["defaultBrandKitId"] = kit_id
+        tx.set(user_ref, update, merge=True)
+        return _serialize_doc(kit_id, payload)
+    return create(db.transaction())
 
 
 @router.patch("/brand-kits/{brand_kit_id}")

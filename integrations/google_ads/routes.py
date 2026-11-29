@@ -16,6 +16,9 @@ from .service import (
     fetch_reporting_dimensions,
     fetch_creative_assets,
 )
+from auth_helpers import get_db
+from integrations.platform_policy import require_platform, status_fields
+from customer_intelligence.trial_events import milestone
 from .store import (
     consume_oauth_state,
     create_oauth_state,
@@ -56,10 +59,14 @@ def _google_error(exc: requests.HTTPError, fallback: str):
 
 @router.get("/status")
 def google_ads_status(user=Depends(require_google_ads_user)):
+    policy = status_fields(user, "google_ads")
+    if policy["platformBlocked"]:
+        return {**policy, "connected": "google_ads" in policy["connectedPlatforms"]}
     settings = get_settings()
     connection = get_connection(user["uid"]) or {}
 
     return {
+        **policy,
         "connected": connection.get("status") == "connected",
         "googleEmail": connection.get("googleEmail"),
         "selectedCustomerId": connection.get("selectedCustomerId"),
@@ -83,6 +90,7 @@ def google_ads_status(user=Depends(require_google_ads_user)):
 
 @router.post("/oauth/start", response_model=OAuthStartResponse)
 def start_google_ads_oauth(user=Depends(require_google_ads_user)):
+    require_platform(user, "google_ads")
     try:
         state = create_oauth_state(user["uid"])
         return {"authorizationUrl": authorization_url(state)}
@@ -130,6 +138,7 @@ def google_ads_oauth_callback(
             scope=" ".join(credentials.scopes or []),
             google_email=google_email,
         )
+        milestone(get_db(), uid, "integration.google_ads_connected", metadata={"platform": "google_ads"})
         return _frontend_redirect(google_ads="connected")
     except Exception as exc:
         print(
@@ -145,6 +154,7 @@ def google_ads_oauth_callback(
 
 @router.get("/customers")
 def google_ads_customers(user=Depends(require_google_ads_user)):
+    require_platform(user, "google_ads")
     if not get_connection(user["uid"]):
         raise HTTPException(
             status_code=409,
@@ -172,6 +182,7 @@ def choose_google_ads_customer(
     payload: SelectCustomerBody,
     user=Depends(require_google_ads_user),
 ):
+    require_platform(user, "google_ads")
     customer_id = "".join(
         ch for ch in payload.customerId if ch.isdigit()
     )
@@ -200,6 +211,7 @@ def choose_google_ads_customer(
         login_customer_id=login_customer_id,
         manager=payload.manager,
     )
+    milestone(get_db(), user["uid"], "ad_account_connected", metadata={"platform": "google_ads"})
     return {
         "ok": True,
         "selectedCustomerId": customer_id,
@@ -216,6 +228,7 @@ def get_google_ads_assets(
     end_date: str | None = Query(default=None),
     user=Depends(require_google_ads_user),
 ):
+    require_platform(user, "google_ads")
     """Fetch Google Ads creative assets live.
 
     Results are returned directly to the browser and are intentionally not
@@ -265,6 +278,7 @@ def sync_google_ads(
     end_date: str | None = Query(default=None),
     user=Depends(require_google_ads_user),
 ):
+    require_platform(user, "google_ads")
     settings = get_settings()
     if not settings.developer_token:
         raise HTTPException(

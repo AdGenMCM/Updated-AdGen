@@ -54,6 +54,7 @@ export async function createCheckoutSession({
   email,
   tier,
   token,
+  freeTrial = false,
 }) {
   const response = await fetchWithStripeFallback(
     "/create-checkout-session",
@@ -61,7 +62,7 @@ export async function createCheckoutSession({
       method: "POST",
       headers: authenticatedHeaders(token, true),
       credentials: "include",
-      body: JSON.stringify({ email, tier }),
+      body: JSON.stringify({ email, tier, ...(freeTrial ? { freeTrial: true } : {}) }),
     }
   );
 
@@ -142,6 +143,14 @@ export async function claimCreditPurchase({ sessionId, token }) {
   const response = await fetchWithStripeFallback("/analytics/claim-credit-purchase", {
     method: "POST", headers: authenticatedHeaders(token, true), credentials: "include",
     body: JSON.stringify({ sessionId }),
+  });
+  if (!response.ok) throw new Error(await readError(response));
+  return response.json();
+}
+
+export async function getProTrialEligibility(token) {
+  const response = await fetchWithStripeFallback("/pro-trial/eligibility", {
+    method: "GET", headers: authenticatedHeaders(token), credentials: "include",
   });
   if (!response.ok) throw new Error(await readError(response));
   return response.json();

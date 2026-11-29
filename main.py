@@ -26,7 +26,7 @@ from openai import OpenAI
 import base64
 
 # Stripe router (separate file)
-from stripe_server import stripe_router, price_id_to_tier, extract_subscription_period
+from stripe_server import stripe_router, price_id_to_tier, extract_subscription_period, persist_subscription, _select_relevant_subscription
 import stripe
 
 # Firebase auth + Firestore
@@ -2213,56 +2213,11 @@ def ensure_stripe_period_for_user(db, uid: str, user_doc: dict) -> dict:
         return user_doc
 
     try:
-        subs = stripe.Subscription.list(
-            customer=customer_id,
-            status="all",
-            limit=1,
-            expand=["data.items"],
-        )
-
-        if not subs.data:
+        latest = _select_relevant_subscription(customer_id)
+        if not latest:
             return user_doc
-
-        latest = subs.data[0]
-
-        sub_id = latest.get("id")
-        sub_status = latest.get("status")
-        status = (
-            "active" if sub_status in {"active", "trialing", "past_due"} else "pending"
-        )
-
-        price_id = None
-        tier = None
-
-        items = (latest.get("items") or {}).get("data") or []
-        if items and items[0].get("price"):
-            price_id = items[0]["price"].get("id")
-            tier = price_id_to_tier(price_id)
-
-        period_start, period_end = extract_subscription_period(latest)
-
-        stripe_update = {
-            "customerId": customer_id,
-            "subscriptionId": sub_id,
-            "status": status,
-            "updatedAt": gc_firestore.SERVER_TIMESTAMP,
-        }
-
-        if price_id:
-            stripe_update["priceId"] = price_id
-
-        if tier:
-            stripe_update["tier"] = tier
-
-        if period_start:
-            stripe_update["currentPeriodStart"] = int(period_start)
-
-        if period_end:
-            stripe_update["currentPeriodEnd"] = int(period_end)
-
+        persist_subscription(db, uid, latest)
         user_ref = db.collection("users").document(uid)
-        user_ref.set({"stripe": stripe_update}, merge=True)
-
         refreshed = user_ref.get()
         return refreshed.to_dict() or user_doc
 
@@ -2710,54 +2665,16 @@ def sync_my_subscription(authorization: str | None = Header(default=None)):
             status_code=400, detail="No Stripe customerId found for this user."
         )
 
-    subs = stripe.Subscription.list(
-        customer=customer_id,
-        status="all",
-        limit=1,
-        expand=["data.items"],
-    )
-
-    if not subs.data:
-        raise HTTPException(
-            status_code=404, detail="No Stripe subscription found for this customer."
-        )
-
-    latest = subs.data[0]
-
-    sub_id = latest.get("id")
+    latest = _select_relevant_subscription(customer_id)
+    if not latest:
+        raise HTTPException(404, "No Stripe subscription found for this customer.")
+    projected = persist_subscription(db, uid, latest)
+    status = projected.get("status")
+    tier = projected.get("tier")
+    price_id = projected.get("priceId")
     sub_status = latest.get("status")
-    status = "active" if sub_status in {"active", "trialing", "past_due"} else "pending"
-
-    price_id = None
-    tier = None
-
-    items = (latest.get("items") or {}).get("data") or []
-    if items and items[0].get("price"):
-        price_id = items[0]["price"].get("id")
-        tier = price_id_to_tier(price_id)
-
-    period_start, period_end = extract_subscription_period(latest)
-
-    update_payload = {
-        "stripe.customerId": customer_id,
-        "stripe.subscriptionId": sub_id,
-        "stripe.status": status,
-        "stripe.updatedAt": gc_firestore.SERVER_TIMESTAMP,
-    }
-
-    if price_id:
-        update_payload["stripe.priceId"] = price_id
-
-    if tier:
-        update_payload["stripe.tier"] = tier
-
-    if period_start:
-        update_payload["stripe.currentPeriodStart"] = int(period_start)
-
-    if period_end:
-        update_payload["stripe.currentPeriodEnd"] = int(period_end)
-
-    user_ref.set(update_payload, merge=True)
+    period_start = projected.get("currentPeriodStart")
+    period_end = projected.get("currentPeriodEnd")
 
     saved = user_ref.get().to_dict() or {}
 
@@ -2803,7 +2720,8 @@ def me_entitlements(authorization: str | None = Header(default=None)):
     user_doc = ensure_stripe_period_for_user(db, uid, user_doc)
     tier, status = get_tier_and_status(user_doc)
 
-    payload = build_entitlements_payload(tier)
+    from campaign_intelligence.analysis_usage import peek_analysis
+    payload = build_entitlements_payload(tier, user_doc)
     payload.update(
         {
             "uid": uid,
@@ -2817,6 +2735,7 @@ def me_entitlements(authorization: str | None = Header(default=None)):
                     db, uid, tier, "optimizer_runs", user_doc
                 ),
                 "storage": get_storage_summary(db, uid, tier),
+                "campaignAnalyses": peek_analysis(db, uid, user_doc),
             },
             "period": get_usage_period(user_doc),
         }
@@ -7720,49 +7639,12 @@ def admin_sync_user_subscription(
         subscription_id = latest.get("id")
         subscription_status = latest.get("status") or "inactive"
 
-        if subscription_status in {
-            "active",
-            "trialing",
-            "past_due",
-        }:
-            app_status = subscription_status
-        else:
-            app_status = "inactive"
-
-        items = (latest.get("items") or {}).get("data") or []
-
-        price_id = None
-        resolved_tier = None
-
-        if items and items[0].get("price"):
-            price_id = items[0]["price"].get("id")
-            resolved_tier = price_id_to_tier(price_id)
-
-        period_start, period_end = extract_subscription_period(latest)
-
-        stripe_update = {
-            "customerId": customer_id,
-            "subscriptionId": subscription_id,
-            "status": app_status,
-            "updatedAt": gc_firestore.SERVER_TIMESTAMP,
-        }
-
-        if price_id:
-            stripe_update["priceId"] = price_id
-
-        if resolved_tier:
-            stripe_update["tier"] = resolved_tier
-
-        if period_start:
-            stripe_update["currentPeriodStart"] = int(period_start)
-
-        if period_end:
-            stripe_update["currentPeriodEnd"] = int(period_end)
-
-        user_ref.set(
-            {"stripe": stripe_update},
-            merge=True,
-        )
+        projected = persist_subscription(db, target_uid, latest)
+        app_status = projected.get("status")
+        price_id = projected.get("priceId")
+        resolved_tier = projected.get("tier")
+        period_start = projected.get("currentPeriodStart")
+        period_end = projected.get("currentPeriodEnd")
 
         return {
             "ok": True,

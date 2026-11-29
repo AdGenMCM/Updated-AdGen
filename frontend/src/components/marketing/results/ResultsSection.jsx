@@ -19,7 +19,7 @@ const metrics = [
   {
     value: "Image",
     title: "Smarter Image Generation",
-    text: "Apply proven creative patterns when generating future image ads.",
+    text: "Apply qualified creative patterns when generating future image ads.",
   },
   {
     value: "Video",
@@ -63,8 +63,8 @@ export default function ResultsSection() {
             <SectionHeader
               align="left"
               eyebrow="Performance Intelligence"
-              title="Turn campaign results into reusable creative direction."
-              description="Performance Intelligence identifies reliable patterns, builds your Creative DNA, and makes those insights available to future generations."
+              title="Turn real ad performance into your next creative advantage."
+              description="Performance Intelligence on Pro and Business identifies qualified creative patterns, builds your Creative DNA, and helps guide future image and video ads."
             />
 
             <div className="adgen-results-grid">
@@ -92,7 +92,7 @@ export default function ResultsSection() {
                   <h3>Creative DNA</h3>
                 </div>
 
-                <div className="results-badge">Creative DNA</div>
+                <div className="results-badge">Illustrative example</div>
               </div>
 
               <div className="results-stats-row">

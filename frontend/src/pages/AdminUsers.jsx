@@ -28,14 +28,14 @@ import "./AdminUsers.css";
 
 const TIER_OPTIONS = [
   { value: "", label: "No request" },
-  { value: "trial_monthly", label: "Trial" },
+  { value: "trial_monthly", label: "Basic" },
   { value: "starter_monthly", label: "Starter" },
   { value: "pro_monthly", label: "Pro" },
   { value: "business_monthly", label: "Business" },
 ];
 
 const TIER_LABELS = {
-  trial_monthly: "Trial",
+  trial_monthly: "Basic",
   starter_monthly: "Starter",
   pro_monthly: "Pro",
   business_monthly: "Business",
@@ -773,7 +773,7 @@ export default function AdminUsers() {
           >
             <option value="all">All plans</option>
             <option value="free">Free</option>
-            <option value="trial_monthly">Trial</option>
+            <option value="trial_monthly">Basic</option>
             <option value="starter_monthly">Starter</option>
             <option value="pro_monthly">Pro</option>
             <option value="business_monthly">Business</option>
@@ -928,7 +928,7 @@ export default function AdminUsers() {
                             user.tier || "none"
                           }`}
                         >
-                          {getTierLabel(user.tier)}
+                          {user.tier === "pro_monthly" && user.stripeStatus === "trialing" ? "Pro Trial" : getTierLabel(user.tier)}
                         </span>
 
                         {user.requestedTier && (
@@ -1108,7 +1108,7 @@ export default function AdminUsers() {
                 <div className="admin-v2-subscription-block">
                   <div>
                     <span>Current plan</span>
-                    <strong>{getTierLabel(selectedUser.tier)}</strong>
+                    <strong>{selectedUser.tier === "pro_monthly" && selectedUser.stripeStatus === "trialing" ? "Pro Trial" : getTierLabel(selectedUser.tier)}</strong>
                   </div>
 
                   <div>

@@ -1,3 +1,4 @@
+import { planAccess } from "../utils/planAccess";
 import React, { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -364,19 +365,14 @@ function ReportsUpgradeCard({ currentPlan }) {
 export default function Reports() {
   const {
     planLabel,
+    stripe,
+    userDoc,
     isAdmin,
     loading: workspaceLoading,
   } = useWorkspace() || {};
 
-  const normalizedPlan = String(planLabel || "")
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z]/g, "");
-
-  const hasReportsAccess =
-    Boolean(isAdmin) ||
-    normalizedPlan.includes("pro") ||
-    normalizedPlan.includes("business");
+  const access = planAccess({ ...userDoc, stripe });
+  const hasReportsAccess = Boolean(isAdmin) || (["active", "trialing"].includes(access.status) && ["pro_monthly", "business_monthly"].includes(access.tier));
 
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
