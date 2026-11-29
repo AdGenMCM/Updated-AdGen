@@ -1,0 +1,12 @@
+/* Shared compact, dark Insights date controls. */
+.adr-picker { min-width: 0; display: grid; gap: 6px; }
+.adr-picker label { display: grid; gap: 5px; min-width: 0; }
+.adr-picker label > span { color: #9ca3af; font-size: .62rem; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+.adr-picker select, .adr-picker input { width: 100%; box-sizing: border-box; min-width: 0; color: #e5e7eb; background: #111827; border: 1px solid rgba(255,255,255,.12); border-radius: 9px; padding: 8px; font: inherit; color-scheme: dark; }
+.adr-custom { display: grid; gap: 6px; padding: 9px; border: 1px solid rgba(139,92,246,.22); background: rgba(124,58,237,.05); border-radius: 10px; }
+.adr-dates { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+.adr-custom small { color: #a5b0c4; font-size: .72rem; line-height: 1.4; }
+.adr-custom button { border: 1px solid rgba(139,92,246,.4); background: rgba(124,58,237,.22); color: #ddd6fe; border-radius: 8px; font-size: .75rem; font-weight: 800; padding: 7px; cursor: pointer; }
+.adr-custom button:disabled { opacity: .5; cursor: not-allowed; }
+.adr-range-note { color: #c4b5fd; font-size: .76rem; line-height: 1.5; }
+@media(max-width:520px) { .adr-dates { grid-template-columns: 1fr; } }

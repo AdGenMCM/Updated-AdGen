@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import date, timedelta
+from integrations.date_selection import custom_bounds, preceding_period
 import time
 from typing import Any
 
@@ -785,7 +786,11 @@ def _period_bounds(date_range: str) -> tuple[date, date, date, date, str]:
     requested = str(date_range or "LAST_30_DAYS").upper()
     today = date.today()
 
-    if requested == "TODAY":
+    if ":" in requested:
+        current_start, current_end = custom_bounds(requested)
+        previous_start, previous_end = preceding_period(current_start, current_end)
+        label = f"{current_start} to {current_end} versus the preceding equal-length period"
+    elif requested == "TODAY":
         current_start = current_end = today
         previous_start = previous_end = today - timedelta(days=1)
         label = "today versus yesterday"
@@ -887,7 +892,7 @@ def _campaign_delivery_label(status: str) -> str:
         "unknown": "Status unknown",
     }.get(status, "Status unknown")
 
-def _platform_data(uid: str, date_range: str = "LAST_30_DAYS", platform_filter: str = "all") -> tuple[list[dict[str, Any]], list[str], list[str], int, str, list[dict[str, Any]]]:
+def _platform_data(uid: str, date_range: str = "LAST_30_DAYS", platform_filter: str = "all", successful_platforms: set[str] | None = None) -> tuple[list[dict[str, Any]], list[str], list[str], int, str, list[dict[str, Any]]]:
     all_findings: list[dict[str, Any]] = []
     platforms: list[str] = []
     notes: list[str] = []
@@ -904,6 +909,9 @@ def _platform_data(uid: str, date_range: str = "LAST_30_DAYS", platform_filter: 
         sources = [source for source in sources if source[0] == platform_filter]
 
     for platform, label, connection, list_daily, account_key in sources:
+        if successful_platforms is not None and platform not in successful_platforms:
+            notes.append(f"{label} was not refreshed and was excluded from this analysis.")
+            continue
         if connection.get("status") != "connected":
             notes.append(f"{label} is not connected.")
             continue
@@ -1573,11 +1581,11 @@ def _health(
     }
 
 
-def build_briefing(uid: str, date_range: str = "LAST_30_DAYS", platform_filter: str = "all") -> dict[str, Any]:
+def build_briefing(uid: str, date_range: str = "LAST_30_DAYS", platform_filter: str = "all", successful_platforms: set[str] | None = None) -> dict[str, Any]:
     from .store import save_briefing
 
     normalized_range = str(date_range or "LAST_30_DAYS").upper()
-    findings, platforms, notes, campaign_count, comparison_label, snapshots = _platform_data(uid, normalized_range, platform_filter)
+    findings, platforms, notes, campaign_count, comparison_label, snapshots = _platform_data(uid, normalized_range, platform_filter, successful_platforms)
     findings.sort(key=lambda item: (SEVERITY_ORDER.get(item.get("severity"), 99), CONFIDENCE_ORDER.get(item.get("confidence"), 99), item.get("campaignName") or ""))
 
     assessments = _campaign_assessments(snapshots, findings)

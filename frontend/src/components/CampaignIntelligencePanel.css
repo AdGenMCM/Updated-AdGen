@@ -1746,3 +1746,75 @@
   border-color: rgba(100, 116, 139, 0.2);
   background: rgba(100, 116, 139, 0.07);
 }
+
+/* Compact Campaign Intelligence review. Analysis and entitlement logic unchanged. */
+.ci-panel { min-width: 0; gap: 12px; }
+.ci-panel .ci-analysisControl { margin-bottom: 0; padding: 14px; gap: 14px; }
+.ci-panel .ci-overviewHeader { margin-top: 0; }
+.ci-overviewHeader p { font-size: .84rem; }
+.ci-compactMeta { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 12px; padding: 9px 11px; border: 1px solid rgba(148,163,184,.13); border-radius: 10px; color: #a5b1c3; font-size: .72rem; background: rgba(15,23,42,.28); }
+.ci-compactMeta span { overflow-wrap: anywhere; }
+.ci-compactMeta span:not(:first-child)::before { content: "·"; margin-right: 10px; color: #64748b; }
+.ci-healthOverview, .ci-priorities { min-width: 0; display: grid; gap: 9px; }
+.ci-overviewSectionHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.ci-overviewSectionHead h4 { margin: 0; font-size: .96rem; font-weight: 800; color: #f1f5f9; }
+.ci-overviewSectionHead > span:not(.ci-campaignStatus) { color: #94a3b8; font-size: .72rem; }
+.ci-healthTiles { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: 8px; }
+.ci-healthTile { display: grid; gap: 4px; text-align: left; min-width: 0; padding: 11px 10px; background: rgba(30,41,59,.55); color: #cbd5e1; border: 1px solid rgba(148,163,184,.16); border-radius: 10px; font: inherit; cursor: pointer; }
+.ci-healthTile strong { font-size: 1.35rem; line-height: 1.1; font-variant-numeric: tabular-nums; color: #cbd5e1; }
+.ci-healthTile span { font-size: .68rem; font-weight: 700; line-height: 1.3; }
+.ci-healthTile.priority strong { color: #fca5a5; }
+.ci-healthTile.attention strong { color: #fcd34d; }
+.ci-healthTile.opportunity strong { color: #c4b5fd; }
+.ci-healthTile.healthy strong { color: #86efac; }
+.ci-healthTile:hover:not(:disabled), .ci-healthTile[aria-pressed="true"] { background: rgba(99,102,241,.12); border-color: #8176d9; }
+.ci-healthTile:disabled { cursor: default; }
+.ci-priorityCard { display: grid; grid-template-columns: 28px minmax(0,1fr); gap: 10px; align-items: start; padding: 12px; border: 1px solid rgba(148,163,184,.15); background: rgba(30,41,59,.45); border-radius: 12px; }
+.ci-priorityNumber { display: grid; place-items: center; width: 28px; height: 28px; color: #c4b5fd; background: rgba(139,92,246,.15); border-radius: 8px; font-size: .82rem; font-weight: 800; }
+.ci-priorityCard.do_now .ci-priorityNumber { color: #fca5a5; background: rgba(239,68,68,.12); }
+.ci-priorityCard.test .ci-priorityNumber { color: #fcd34d; background: rgba(245,158,11,.12); }
+.ci-priorityContent { min-width: 0; }
+.ci-priorityMeta { display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; font-size: .68rem; color: #a5b1c3; overflow-wrap: anywhere; }
+.ci-priorityContent h5 { margin: 5px 0; color: #f1f5f9; font-size: .88rem; overflow-wrap: anywhere; }
+.ci-priorityContent p { margin: 4px 0; color: #cbd5e1; font-size: .78rem; line-height: 1.5; overflow-wrap: anywhere; }
+.ci-priorityExplanation { margin: 7px 0 0; font-size: .73rem; color: #a5b4fc; }
+.ci-priorityExplanation summary { cursor: pointer; }
+.ci-priorityContent .ci-topRecommendationEvidence { margin-top: 7px; padding: 5px 9px; font-size: .7rem; }
+.ci-reviewFilters { display: flex; flex-wrap: wrap; gap: 9px; align-items: end; }
+.ci-reviewFilters label { display: grid; gap: 5px; flex: 1 1 135px; min-width: 0; }
+.ci-reviewFilters .ci-reviewSearch { flex: 2 1 220px; }
+.ci-reviewFilters label > span { color: #a5b1c3; font-size: .68rem; font-weight: 700; }
+.ci-reviewFilters input, .ci-reviewFilters select { box-sizing: border-box; width: 100%; min-width: 0; min-height: 36px; padding: 8px 10px; border: 1px solid rgba(148,163,184,.23); border-radius: 8px; background: #111827; color: #f1f5f9; font: inherit; font-size: .78rem; }
+.ci-reviewFilters input::placeholder { color: #94a3b8; }
+.ci-reviewResults { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; color: #a5b1c3; font-size: .72rem; }
+.ci-reviewResults button { border: 0; padding: 3px 0; background: transparent; font: inherit; color: #c4b5fd; text-decoration: underline; cursor: pointer; }
+.ci-reviewEmpty { padding: 14px; border-radius: 9px; color: #cbd5e1; background: rgba(30,41,59,.45); font-size: .8rem; }
+.ci-panel .ci-campaignBreakdown { padding: 12px; gap: 10px; }
+.ci-campaignBreakdownHeader { scroll-margin-top: 16px; }
+.ci-panel .ci-campaignAssessmentList { gap: 6px; }
+.ci-panel .ci-campaignAssessmentTop { padding: 9px 11px; gap: 9px; }
+.ci-panel .ci-campaignAssessmentCopy strong { white-space: normal; overflow-wrap: anywhere; font-size: .83rem; }
+.ci-assessmentSummary { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: #a5b1c3; font-size: .74rem; line-height: 1.4; margin-top: 3px; overflow-wrap: anywhere; }
+.ci-campaignAssessmentTop[aria-expanded="true"] .ci-assessmentSummary { display: block; overflow: visible; }
+.ci-reviewAvailability { margin: 0; color: #94a3b8; font-size: .73rem; }
+.ci-reviewPagination { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-top: 5px; color: #a5b1c3; font-size: .76rem; }
+.ci-reviewPagination button { color: #c4b5fd; background: rgba(99,102,241,.11); border: 1px solid rgba(129,140,248,.22); border-radius: 8px; padding: 8px 11px; font: inherit; font-weight: 700; cursor: pointer; }
+.ci-reviewPagination button:disabled { opacity: .4; cursor: not-allowed; }
+.ci-historyToggle { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; text-align: left; padding: 13px; border: 1px solid rgba(148,163,184,.16); border-radius: 12px; background: rgba(30,41,59,.35); color: #c4b5fd; font: inherit; font-size: .78rem; cursor: pointer; }
+.ci-historyToggle strong, .ci-historyToggle small { display: block; }
+.ci-historyToggle strong { color: #e2e8f0; font-size: .85rem; }
+.ci-historyToggle small { color: #94a3b8; margin-top: 3px; }
+.ci-dataNotes { padding: 12px; }
+.ci-readOnlyFooter { margin: 0; font-size: .72rem; line-height: 1.5; color: #94a3b8; text-align: center; }
+.ci-panel :is(.ci-healthTile, .ci-reviewFilters input, .ci-reviewFilters select, .ci-reviewPagination button, .ci-historyToggle, .ci-reviewResults button, .ci-priorityExplanation summary):focus-visible { outline: 2px solid #a5b4fc; outline-offset: 2px; }
+@media (max-width: 1150px) { .ci-healthTiles { grid-template-columns: repeat(3,minmax(0,1fr)); } }
+@media (max-width: 650px) {
+  .ci-healthTiles { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .ci-panel .ci-campaignAssessmentTop { grid-template-columns: minmax(0,1fr) auto; gap: 5px 8px; }
+  .ci-panel .ci-campaignAssessmentCopy { grid-column: 1 / -1; grid-row: 2; }
+  .ci-panel .ci-campaignAssessmentTop .ci-confidence { grid-column: 2; grid-row: 1; justify-self: end; }
+  .ci-panel .ci-campaignAssessmentTop .ci-expandLabel { grid-column: 1 / -1; grid-row: 3; justify-self: start; }
+  .ci-panel .ci-campaignStatus { min-width: 0; }
+  .ci-reviewFilters .ci-reviewSearch { flex-basis: 100%; }
+  .ci-priorityMeta { flex-direction: column; }
+}

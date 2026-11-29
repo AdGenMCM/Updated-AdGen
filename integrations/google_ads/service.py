@@ -7,6 +7,7 @@ from google.auth.transport.requests import Request
 
 from .config import get_settings
 from .store import get_connection
+from integrations.date_selection import custom_bounds, last_completed_days, google_maximum_start
 
 
 ADS_API_VERSION = "v26"
@@ -34,6 +35,14 @@ def _date_condition(
         "TODAY", "YESTERDAY", "LAST_7_DAYS", "LAST_14_DAYS",
         "LAST_30_DAYS", "LAST_90_DAYS", "THIS_MONTH", "LAST_MONTH",
     }
+    if ":" in requested:
+        since, until = custom_bounds(requested)
+        if since < google_maximum_start(date.today()):
+            raise ValueError("Choose a more recent Google Ads date range. Daily history is limited to about 37 months.")
+        return f"segments.date BETWEEN '{since}' AND '{until}'", requested
+    if requested == "LAST_90_DAYS":
+        since, until = last_completed_days(90)
+        return f"segments.date BETWEEN '{since}' AND '{until}'", requested
     if requested == "CUSTOM":
         since = _validated_iso_date(start_date, "Start date")
         until = _validated_iso_date(end_date, "End date")
@@ -41,7 +50,8 @@ def _date_condition(
             raise ValueError("Start date must be on or before end date.")
         return f"segments.date BETWEEN '{since}' AND '{until}'", f"{since}:{until}"
     if requested == "MAXIMUM":
-        return f"segments.date BETWEEN '2000-01-01' AND '{date.today().isoformat()}'", "MAXIMUM"
+        today = date.today()
+        return f"segments.date BETWEEN '{google_maximum_start(today)}' AND '{today.isoformat()}'", "MAXIMUM"
     if requested not in allowed_presets:
         raise ValueError("Unsupported Google Ads date range.")
     return f"segments.date DURING {requested}", requested

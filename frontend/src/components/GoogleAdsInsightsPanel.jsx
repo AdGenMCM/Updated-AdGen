@@ -1,3 +1,6 @@
+import AdDateRangePicker from "./AdDateRangePicker";
+import { dateRangeLabel } from "./adDateRanges";
+import { reconnectMessage } from "../services/adIntegrationErrors";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   connectGoogleAds,
@@ -11,17 +14,6 @@ import {
 import { isAdDataStale } from "../services/adSyncFreshness";
 import "./GoogleAdsInsightsPanel.css";
 
-const DATE_OPTIONS = [
-  { value: "TODAY", label: "Today" },
-  { value: "YESTERDAY", label: "Yesterday" },
-  { value: "LAST_7_DAYS", label: "Last 7 days" },
-  { value: "LAST_14_DAYS", label: "Last 14 days" },
-  { value: "LAST_30_DAYS", label: "Last 30 days" },
-  { value: "LAST_90_DAYS", label: "Last 90 days" },
-  { value: "THIS_MONTH", label: "This month" },
-  { value: "LAST_MONTH", label: "Last month" },
-  { value: "MAXIMUM", label: "Maximum available" },
-];
 
 function number(value, digits = 0) {
   const parsed = Number(value);
@@ -71,8 +63,10 @@ export default function GoogleAdsInsightsPanel({
 }) {
   const [status, setStatus] = useState(null);
   const [customers, setCustomers] = useState([]);
+  const [pendingDates, setPendingDates] = useState(false);
   const [dateRange, setDateRange] = useState(selectedDateRange);
   const autoRefreshInFlightRef = useRef(false);
+  const autoRefreshAttemptRef = useRef("");
   const [assetType, setAssetType] = useState("ALL");
   const [assets, setAssets] = useState([]);
   const [expanded, setExpanded] = useState({});
@@ -83,6 +77,7 @@ export default function GoogleAdsInsightsPanel({
   const [loadingAccounts, setLoadingAccounts] = useState(false);
   const [loadingAssets, setLoadingAssets] = useState(false);
   const [error, setError] = useState("");
+  const reconnectRequired = error === reconnectMessage("Google Ads");
   const [success, setSuccess] = useState("");
   const [campaignSearch, setCampaignSearch] = useState("");
   const [showAllCampaigns, setShowAllCampaigns] = useState(false);
@@ -133,17 +128,15 @@ export default function GoogleAdsInsightsPanel({
   }, []);
 
   useEffect(() => {
-    if (status?.connected && status?.selectedCustomerId) {
+    if (status?.connected && status?.selectedCustomerId && status.lastSyncDateRange === dateRange && !isAdDataStale(status.lastSyncAt)) {
       loadAssets(dateRange);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status?.connected, status?.selectedCustomerId]);
 
   useEffect(() => {
-    if (selectedDateRange && selectedDateRange !== dateRange) {
-      setDateRange(selectedDateRange);
-    }
-  }, [selectedDateRange, dateRange]);
+    if (selectedDateRange) setDateRange(selectedDateRange);
+  }, [selectedDateRange]); // Selection is shared across the Insights tabs.
 
   const campaignAssetGroups = useMemo(() => {
     const groups = new Map();
@@ -351,8 +344,8 @@ export default function GoogleAdsInsightsPanel({
     }
   };
 
-  const changeDateRange = async (event) => {
-    const next = event.target.value;
+  const changeDateRange = async (next) => {
+    setAssets([]);
     setDateRange(next);
     onDateRangeChange?.(next);
     setSyncing(true);
@@ -373,6 +366,8 @@ export default function GoogleAdsInsightsPanel({
   useEffect(() => {
     if (
       !isActive ||
+      pendingDates ||
+      reconnectRequired ||
       !status?.connected ||
       !status?.selectedCustomerId ||
       syncing ||
@@ -381,9 +376,15 @@ export default function GoogleAdsInsightsPanel({
       return;
     }
 
-    if (!isAdDataStale(status.lastSyncAt)) return;
+    if (status.lastSyncDateRange === dateRange && !isAdDataStale(status.lastSyncAt)) return;
 
+    const attemptKey = `${status.selectedCustomerId}:${dateRange}`;
+    if (autoRefreshAttemptRef.current === attemptKey) return;
+    autoRefreshAttemptRef.current = attemptKey;
     autoRefreshInFlightRef.current = true;
+    setSyncing(true);
+    setAssets([]);
+    setError("");
 
     (async () => {
       try {
@@ -396,13 +397,17 @@ export default function GoogleAdsInsightsPanel({
         setError(err?.message || "Could not automatically refresh Google Ads data.");
       } finally {
         autoRefreshInFlightRef.current = false;
+        setSyncing(false);
       }
     })();
   }, [
     isActive,
+    pendingDates,
+    reconnectRequired,
     status?.connected,
     status?.selectedCustomerId,
     status?.lastSyncAt,
+    status?.lastSyncDateRange,
     dateRange,
     syncing,
   ]);
@@ -452,6 +457,7 @@ export default function GoogleAdsInsightsPanel({
 
   return (
     <section className="gai-panel">
+      {status?.connected && status?.lastSyncDateRange && <div className="adr-range-note" role="status">Campaign data: {dateRangeLabel(status.lastSyncDateRange)}{status.lastSyncDateRange !== dateRange ? " · Showing the previous synced range until refresh succeeds." : ""}</div>}
       <header className="gai-accountHeader">
         <div>
           <span className="gai-eyebrow">Connected Google Ads account</span>
@@ -479,26 +485,13 @@ export default function GoogleAdsInsightsPanel({
         </div>
 
         <div className="gai-headerActions">
-          <label>
-            <span>Date range</span>
-            <select
-              value={dateRange}
-              onChange={changeDateRange}
-              disabled={syncing || !status?.selectedCustomerId}
-            >
-              {DATE_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          <AdDateRangePicker onPendingChange={setPendingDates} value={dateRange} onChange={changeDateRange} disabled={syncing || !status?.selectedCustomerId} />
 
           <button
             type="button"
             className="gai-secondary"
             onClick={refresh}
-            disabled={syncing || !status?.selectedCustomerId}
+            disabled={syncing || pendingDates || !status?.selectedCustomerId}
           >
             {syncing ? (
               <span className="gai-loading">
@@ -521,7 +514,16 @@ export default function GoogleAdsInsightsPanel({
         </div>
       </header>
 
-      {error && <div className="gai-error">{error}</div>}
+      {(error || reconnectRequired) && (
+        <div className="gai-error" role="alert">
+          <div>{reconnectRequired ? reconnectMessage("Google Ads") : error}</div>
+          {reconnectRequired && !status?.platformBlocked && (
+            <button type="button" className="gai-secondary" style={{ marginTop: 10 }} onClick={connect}>
+              Reconnect Google Ads
+            </button>
+          )}
+        </div>
+      )}
       {success && <div className="gai-success">✓ {success}</div>}
 
       {customers.length > 0 && (
@@ -579,7 +581,7 @@ export default function GoogleAdsInsightsPanel({
             <div className="gai-sectionHeader">
               <div>
                 <span className="gai-eyebrow">Campaign performance</span>
-                <h4>{DATE_OPTIONS.find((option) => option.value === dateRange)?.label}</h4>
+                <h4>{dateRangeLabel(status?.lastSyncDateRange || dateRange)}</h4>
               </div>
               <div className="gai-listTools">
                 <input

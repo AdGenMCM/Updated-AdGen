@@ -1,6 +1,7 @@
 from urllib.parse import urlencode
 
 import requests
+from integrations.friendly_errors import provider_error
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import RedirectResponse
 
@@ -58,15 +59,7 @@ def _frontend_redirect(**params) -> RedirectResponse:
 
 
 def _meta_error(exc: requests.HTTPError, fallback: str):
-    detail = fallback
-    if exc.response is not None:
-        try:
-            payload = exc.response.json() or {}
-            error = payload.get("error") or {}
-            detail = error.get("message") or payload or fallback
-        except Exception:
-            detail = exc.response.text[:500] or fallback
-    return detail
+    return provider_error("Meta Ads", exc)
 
 
 @router.get("/status")
@@ -102,6 +95,7 @@ def meta_ads_status(user=Depends(require_meta_ads_user)):
         "adSetContextWarning": connection.get("adSetContextWarning"),
         "creativeCount": int(connection.get("creativeCount") or 0),
         "lastCreativeSyncAt": connection.get("lastCreativeSyncAt"),
+        "lastCreativeSyncDateRange": connection.get("lastCreativeSyncDateRange"),
         "oauthConfigured": settings.oauth_ready,
         "graphApiVersion": settings.graph_api_version,
     }
@@ -198,6 +192,9 @@ def meta_ads_accounts(user=Depends(require_meta_ads_user)):
                 "Meta rejected the ad-account request.",
             ),
         ) from exc
+    except requests.RequestException as exc:
+        raise HTTPException(status_code=502, detail="Meta Ads is temporarily unavailable. Try refreshing again shortly.") from exc
+
 
 
 @router.post("/account")
@@ -223,6 +220,9 @@ def choose_meta_ads_account(
             status_code=502,
             detail=_meta_error(exc, "Meta could not verify this ad account."),
         ) from exc
+
+    except requests.RequestException as exc:
+        raise HTTPException(status_code=502, detail="Meta Ads is temporarily unavailable. Try refreshing again shortly.") from exc
 
     save_selected_ad_account(
         user["uid"],
@@ -365,6 +365,9 @@ def sync_meta_ads_creatives(
         detail = _meta_error(exc, "Meta could not retrieve creative performance.")
         save_creative_sync_error(user["uid"], str(detail))
         raise HTTPException(status_code=502, detail=detail) from exc
+    except requests.RequestException as exc:
+        raise HTTPException(status_code=502, detail="Meta Ads is temporarily unavailable. Try refreshing again shortly.") from exc
+
 
 
 @router.get("/creatives")

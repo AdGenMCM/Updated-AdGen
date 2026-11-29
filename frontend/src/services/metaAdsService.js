@@ -1,4 +1,5 @@
 import { auth } from "../firebaseConfig";
+import { integrationError } from "./adIntegrationErrors";
 
 const API_BASE = (
   process.env.REACT_APP_API_BASE_URL || "http://localhost:8000"
@@ -13,14 +14,19 @@ async function token() {
 async function request(path, options = {}) {
   const idToken = await token();
 
-  const response = await fetch(`${API_BASE}${path}`, {
+  let response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
     ...options,
     headers: {
       Authorization: `Bearer ${idToken}`,
       "Content-Type": "application/json",
       ...(options.headers || {}),
     },
-  });
+    });
+  } catch {
+    throw new Error("Could not reach ADGen. Check your internet connection and try again.");
+  }
 
   let body = {};
   try {
@@ -30,14 +36,7 @@ async function request(path, options = {}) {
   }
 
   if (!response.ok) {
-    const detail =
-      typeof body?.detail === "string"
-        ? body.detail
-        : body?.detail?.error?.message ||
-          body?.detail?.message ||
-          "Meta Ads request failed.";
-
-    throw new Error(detail);
+    throw new Error(integrationError("Meta Ads", response.status, body?.detail));
   }
 
   return body;

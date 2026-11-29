@@ -1,3 +1,6 @@
+import AdDateRangePicker from "./AdDateRangePicker";
+import { dateRangeLabel } from "./adDateRanges";
+import { reconnectMessage } from "../services/adIntegrationErrors";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   connectMetaAds,
@@ -78,9 +81,12 @@ export default function MetaAdsInsightsPanel({
   const [syncing, setSyncing] = useState(false);
   const [creatives, setCreatives] = useState([]);
   const [creativeFilter, setCreativeFilter] = useState("all");
+  const [pendingDates, setPendingDates] = useState(false);
   const [dateRange, setDateRange] = useState(selectedDateRange);
   const autoRefreshInFlightRef = useRef(false);
+  const autoRefreshAttemptRef = useRef("");
   const [error, setError] = useState("");
+  const reconnectRequired = error === reconnectMessage("Meta Ads") || Boolean(status?.connected && Number(status?.tokenExpiresAt) > 0 && Number(status.tokenExpiresAt) * 1000 <= Date.now());
   const [success, setSuccess] = useState("");
   const [creativeSearch, setCreativeSearch] = useState("");
   const [creativeCampaignFilter, setCreativeCampaignFilter] = useState("all");
@@ -94,9 +100,6 @@ export default function MetaAdsInsightsPanel({
     try {
       const next = await getMetaAdsStatus();
       setStatus(next);
-      if (next?.lastSyncDateRange) {
-        setDateRange(next.lastSyncDateRange);
-      }
       return next;
     } catch (err) {
       setStatus(null);
@@ -149,10 +152,8 @@ export default function MetaAdsInsightsPanel({
   }, [status?.connected, status?.selectedAdAccountId]);
 
   useEffect(() => {
-    if (selectedDateRange && selectedDateRange !== dateRange) {
-      setDateRange(selectedDateRange);
-    }
-  }, [selectedDateRange, dateRange]);
+    if (selectedDateRange) setDateRange(selectedDateRange);
+  }, [selectedDateRange]); // Selection is shared across the Insights tabs.
 
   const creativeCampaignOptions = useMemo(() => {
     const values = new Map();
@@ -294,6 +295,7 @@ export default function MetaAdsInsightsPanel({
 
     try {
       const result = await syncMetaAds(range);
+      setStatus(await getMetaAdsStatus());
       const creativeResult = await syncMetaAdsCreatives(range);
 
       const nextStatus = await getMetaAdsStatus();
@@ -319,8 +321,7 @@ export default function MetaAdsInsightsPanel({
     await refreshForRange(dateRange, { showSuccess: true });
   };
 
-  const changeDateRange = async (event) => {
-    const next = event.target.value;
+  const changeDateRange = async (next) => {
     setDateRange(next);
     onDateRangeChange?.(next);
     await refreshForRange(next);
@@ -329,6 +330,8 @@ export default function MetaAdsInsightsPanel({
   useEffect(() => {
     if (
       !isActive ||
+      pendingDates ||
+      reconnectRequired ||
       !status?.connected ||
       !status?.selectedAdAccountId ||
       syncing ||
@@ -337,13 +340,19 @@ export default function MetaAdsInsightsPanel({
       return;
     }
 
-    if (!isAdDataStale(status.lastSyncAt)) return;
+    if (status.lastSyncDateRange === dateRange && !isAdDataStale(status.lastSyncAt) && status.lastCreativeSyncDateRange === dateRange) return;
 
+    const attemptKey = `${status.selectedAdAccountId}:${dateRange}`;
+    if (autoRefreshAttemptRef.current === attemptKey) return;
+    autoRefreshAttemptRef.current = attemptKey;
     autoRefreshInFlightRef.current = true;
+    setSyncing(true);
+    setError("");
 
     (async () => {
       try {
         const result = await syncMetaAds(dateRange);
+        setStatus(await getMetaAdsStatus());
         const creativeResult = await syncMetaAdsCreatives(dateRange);
         const nextStatus = await getMetaAdsStatus();
         setStatus(nextStatus);
@@ -356,13 +365,18 @@ export default function MetaAdsInsightsPanel({
         setError(err?.message || "Could not automatically refresh Meta Ads data.");
       } finally {
         autoRefreshInFlightRef.current = false;
+        setSyncing(false);
       }
     })();
   }, [
     isActive,
+    pendingDates,
+    reconnectRequired,
     status?.connected,
     status?.selectedAdAccountId,
     status?.lastSyncAt,
+    status?.lastSyncDateRange,
+    status?.lastCreativeSyncDateRange,
     dateRange,
     syncing,
   ]);
@@ -414,6 +428,7 @@ export default function MetaAdsInsightsPanel({
 
   return (
     <section className="mai-panel">
+      {status?.connected && status?.lastSyncDateRange && <div className="adr-range-note" role="status">Campaign data: {dateRangeLabel(status.lastSyncDateRange)}{status.lastSyncDateRange !== dateRange ? " · Showing the previous synced range until refresh succeeds." : ""}{status.lastCreativeSyncDateRange && status.lastCreativeSyncDateRange !== status.lastSyncDateRange ? ` · Creative data: ${dateRangeLabel(status.lastCreativeSyncDateRange)}` : ""}</div>}
       <header className="mai-accountHeader">
         <div>
           <span className="mai-eyebrow">Connected Meta account</span>
@@ -445,7 +460,16 @@ export default function MetaAdsInsightsPanel({
         </button>
       </header>
 
-      {error && <div className="mai-error">{error}</div>}
+      {(error || reconnectRequired) && (
+        <div className="mai-error" role="alert">
+          <div>{reconnectRequired ? reconnectMessage("Meta Ads") : error}</div>
+          {reconnectRequired && !status?.platformBlocked && (
+            <button type="button" className="mai-secondary" style={{ marginTop: 10 }} onClick={connect}>
+              Reconnect Meta Ads
+            </button>
+          )}
+        </div>
+      )}
       {success && <div className="mai-success">✓ {success}</div>}
 
       <div className="mai-identityGrid">
@@ -542,30 +566,13 @@ export default function MetaAdsInsightsPanel({
               </span>
             </div>
 
-            <label>
-              <span>Date range</span>
-              <select
-                value={dateRange}
-                onChange={changeDateRange}
-                disabled={syncing}
-              >
-                <option value="TODAY">Today</option>
-                <option value="YESTERDAY">Yesterday</option>
-                <option value="LAST_7_DAYS">Last 7 days</option>
-                <option value="LAST_14_DAYS">Last 14 days</option>
-                <option value="LAST_30_DAYS">Last 30 days</option>
-                <option value="LAST_90_DAYS">Last 90 days</option>
-                <option value="THIS_MONTH">This month</option>
-                <option value="LAST_MONTH">Last month</option>
-                <option value="MAXIMUM">Maximum available</option>
-              </select>
-            </label>
+            <AdDateRangePicker onPendingChange={setPendingDates} value={dateRange} onChange={changeDateRange} disabled={syncing} />
 
             <button
               type="button"
               className="mai-primary"
               onClick={sync}
-              disabled={syncing}
+              disabled={syncing || pendingDates}
             >
               {syncing ? (
                 <span className="mai-loading">

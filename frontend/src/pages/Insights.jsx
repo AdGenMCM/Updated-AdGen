@@ -45,6 +45,9 @@ export default function Insights() {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
   const [data, setData] = useState(null);
+  const [starterPlatforms, setStarterPlatforms] = useState(null);
+  const [platformError, setPlatformError] = useState("");
+  const [switchingPlatform, setSwitchingPlatform] = useState(false);
 
   const [limit, setLimit] = useState(200);
   const [minSpend, setMinSpend] = useState(0);
@@ -178,6 +181,43 @@ export default function Insights() {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const isStarter = !me.isAdmin && ["starter", "starter_monthly"].includes(String(me.tier || "").toLowerCase()) && canUseCampaignFeatures;
+  async function refreshStarterPlatforms() {
+    setPlatformError("");
+    try {
+      const token = await getToken();
+      const res = await fetch(`${API_BASE}/integrations/google-ads/status`, { headers: { Authorization: `Bearer ${token}` } });
+      const body = await safeJson(res);
+      if (!res.ok || !Array.isArray(body.connectedPlatforms)) throw new Error("Could not verify your advertising platform connection.");
+      setStarterPlatforms(body.connectedPlatforms);
+    } catch (error) {
+      setStarterPlatforms(null);
+      setPlatformError(error.message || "Could not verify your connection.");
+    }
+  }
+  useEffect(() => {
+    if (isStarter) { setStarterPlatforms(null); void refreshStarterPlatforms(); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isStarter, activeSource]);
+  async function disconnectStarterPlatform(platform) {
+    if (!window.confirm(`Disconnect ${platform === "google_ads" ? "Google Ads" : "Meta Ads"}? Your saved campaign history and analysis allowance will be retained.`)) return;
+    setSwitchingPlatform(true);
+    setPlatformError("");
+    try {
+      const token = await getToken();
+      const res = await fetch(`${API_BASE}/integrations/${platform.replace("_", "-")}/connection`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } });
+      const body = await safeJson(res);
+      if (!res.ok) throw new Error(typeof body.detail === "string" ? body.detail : "Could not disconnect the platform.");
+      await refreshStarterPlatforms();
+    } catch (error) { setPlatformError(error.message); }
+    finally { setSwitchingPlatform(false); }
+  }
+  const starterConflict = isStarter && starterPlatforms?.length > 1;
+  const starterConnection = isStarter && starterPlatforms?.length === 1 ? starterPlatforms[0] : null;
+  const starterReady = !isStarter || (starterPlatforms !== null && !starterConflict);
+  const starterBlocked = (platform) => isStarter && (!starterReady || (starterConnection && starterConnection !== platform));
+  const starterNotice = (platform) => <div className="ins-sourceDetailInner"><h3>{starterConflict ? "Choose one advertising platform" : "One advertising platform with Starter"}</h3><p>{starterConflict ? "Disconnect one of your two platforms above to continue." : starterPlatforms === null ? "Checking your platform connection…" : `Disconnect ${starterConnection === "google_ads" ? "Google Ads" : "Meta Ads"} before connecting ${platform === "google_ads" ? "Google Ads" : "Meta Ads"}, or upgrade to Pro to use both.`}</p></div>;
 
   const summary = useMemo(() => data?.summary ?? {}, [data]);
   const top = useMemo(() => data?.top ?? {}, [data]);
@@ -394,6 +434,13 @@ export default function Insights() {
           </div>
         </div>
 
+        {isStarter && <div className="ins-starter-platform-note">
+          <strong>Starter: Google Ads OR Meta Ads</strong>
+          <p>Connect one platform at a time. Switching platforms does not reset your 3 campaign analyses per billing cycle. Pro supports both platforms.</p>
+          {starterConflict && <p>Both platforms are currently connected. Disconnect one to resume syncing and analysis. Saved campaign history is retained.</p>}
+          {starterPlatforms?.map(platform => <button type="button" key={platform} disabled={switchingPlatform} onClick={() => disconnectStarterPlatform(platform)}>Disconnect {platform === "google_ads" ? "Google Ads" : "Meta Ads"}</button>)}
+          {platformError && <p role="alert">{platformError} <button type="button" onClick={refreshStarterPlatforms}>Retry</button></p>}
+        </div>}
         <div
           className="ins-sourceTabs"
           role="tablist"
@@ -550,7 +597,7 @@ export default function Insights() {
           {activeSource === "campaign-intelligence" && (
             <div className="ins-sourceDetailInner ins-intelligenceDetail">
               {canUseCampaignFeatures ? (
-                <CampaignIntelligencePanel dateRange={campaignDateRange} />
+                starterReady && (!isStarter || starterConnection) ? <CampaignIntelligencePanel key={starterConnection || "all"} dateRange={campaignDateRange} onDateRangeChange={setCampaignDateRange} fixedPlatform={starterConnection} /> : <div className="ins-sourceDetailInner"><p>{starterConflict ? "Disconnect one platform to continue." : "Connect one advertising platform to begin campaign analysis."}</p></div>
               ) : (
                 renderLockedFeature({
                   minimumPlan: "Starter",
@@ -630,7 +677,9 @@ export default function Insights() {
           {activeSource === "google" && (
             <div className="ins-sourceDetailInner">
               {canUseCampaignFeatures ? (
-                <GoogleAdsInsightsPanel
+                starterBlocked("google_ads") ? starterNotice("google_ads") : <GoogleAdsInsightsPanel
+                  key={isStarter ? starterConnection || "none" : "google"}
+                  onConnectionChanged={isStarter ? refreshStarterPlatforms : undefined}
                   isActive={activeSource === "google"}
                   selectedDateRange={campaignDateRange}
                   onDateRangeChange={setCampaignDateRange}
@@ -656,7 +705,9 @@ export default function Insights() {
           {activeSource === "meta" && (
             <div className="ins-sourceDetailInner">
               {canUseCampaignFeatures ? (
-                <MetaAdsInsightsPanel
+                starterBlocked("meta_ads") ? starterNotice("meta_ads") : <MetaAdsInsightsPanel
+                  key={isStarter ? starterConnection || "none" : "meta"}
+                  onConnectionChanged={isStarter ? refreshStarterPlatforms : undefined}
                   isActive={activeSource === "meta"}
                   selectedDateRange={campaignDateRange}
                   onDateRangeChange={setCampaignDateRange}

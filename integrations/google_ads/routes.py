@@ -2,6 +2,8 @@ from urllib.parse import urlencode
 import time
 
 import requests
+from integrations.friendly_errors import provider_error, google_refresh_error
+from google.auth.exceptions import RefreshError, TransportError
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import RedirectResponse
 
@@ -48,13 +50,7 @@ def _frontend_redirect(**params) -> RedirectResponse:
 
 
 def _google_error(exc: requests.HTTPError, fallback: str):
-    detail = fallback
-    if exc.response is not None:
-        try:
-            detail = exc.response.json()
-        except Exception:
-            detail = exc.response.text[:500] or detail
-    return detail
+    return provider_error("Google Ads", exc)
 
 
 @router.get("/status")
@@ -165,6 +161,10 @@ def google_ads_customers(user=Depends(require_google_ads_user)):
         return {
             "customers": list_accessible_customers(user["uid"])
         }
+    except RefreshError as exc:
+        raise HTTPException(status_code=502, detail=google_refresh_error(exc)) from exc
+    except TransportError as exc:
+        raise HTTPException(status_code=502, detail="Google Ads is temporarily unavailable. Try refreshing again shortly.") from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except requests.HTTPError as exc:
@@ -175,6 +175,9 @@ def google_ads_customers(user=Depends(require_google_ads_user)):
                 "Google Ads rejected the account request.",
             ),
         ) from exc
+    except requests.RequestException as exc:
+        raise HTTPException(status_code=502, detail="Google Ads is temporarily unavailable. Try refreshing again shortly.") from exc
+
 
 
 @router.post("/customer")
@@ -259,12 +262,18 @@ def get_google_ads_assets(
             "dateRange": (f"{start_date}:{end_date}" if normalized_range == "CUSTOM" else normalized_range),
             "storageMode": "live_only",
         }
+    except RefreshError as exc:
+        raise HTTPException(status_code=502, detail=google_refresh_error(exc)) from exc
+    except TransportError as exc:
+        raise HTTPException(status_code=502, detail="Google Ads is temporarily unavailable. Try refreshing again shortly.") from exc
     except HTTPException:
         raise
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except requests.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=_google_error(exc, "Could not retrieve Google Ads creative assets.")) from exc
     except Exception as exc:
-        print("GOOGLE ADS LIVE ASSET FETCH FAILED:", repr(exc), flush=True)
+        print("GOOGLE ADS LIVE ASSET FETCH FAILED:", type(exc).__name__, flush=True)
         raise HTTPException(
             status_code=502,
             detail="Could not retrieve Google Ads creative assets.",
@@ -380,6 +389,10 @@ def sync_google_ads(
             "reportingDimensionWarnings": dimension_warnings,
             **report,
         }
+    except RefreshError as exc:
+        raise HTTPException(status_code=502, detail=google_refresh_error(exc)) from exc
+    except TransportError as exc:
+        raise HTTPException(status_code=502, detail="Google Ads is temporarily unavailable. Try refreshing again shortly.") from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except requests.HTTPError as exc:
@@ -390,6 +403,9 @@ def sync_google_ads(
                 "Google Ads rejected the reporting request.",
             ),
         ) from exc
+    except requests.RequestException as exc:
+        raise HTTPException(status_code=502, detail="Google Ads is temporarily unavailable. Try refreshing again shortly.") from exc
+
 
 
 @router.delete("/connection")

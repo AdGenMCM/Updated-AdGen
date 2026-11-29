@@ -82,10 +82,7 @@ class CampaignAssessment(BaseModel):
 
 
 class CampaignAnalysisRequest(BaseModel):
-    dateRange: Literal[
-        "TODAY", "YESTERDAY", "LAST_7_DAYS", "LAST_14_DAYS",
-        "LAST_30_DAYS", "LAST_90_DAYS", "THIS_MONTH", "LAST_MONTH", "MAXIMUM"
-    ] = "LAST_30_DAYS"
+    dateRange: str = "LAST_30_DAYS"
     platforms: Literal["all", "google_ads", "meta_ads"] = "all"
 
 class CampaignBriefingResponse(BaseModel):

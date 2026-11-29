@@ -4,6 +4,9 @@ import time
 from typing import Any
 
 import requests
+from google.auth.exceptions import RefreshError
+from integrations.friendly_errors import provider_error, google_refresh_error, reconnect_message
+from integrations.date_selection import normalize_selection, custom_bounds, preceding_period
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from integrations.google_ads.service import fetch_campaign_summary, fetch_daily_campaign_history
@@ -34,15 +37,31 @@ from trial_policy import trial_phase
 router = APIRouter(prefix="/campaign-intelligence", tags=["Campaign Intelligence"])
 
 
-def _error_text(exc: Exception) -> str:
-    if isinstance(exc, requests.HTTPError) and exc.response is not None:
-        try:
-            payload = exc.response.json() or {}
-            error = payload.get("error") or {}
-            return str(error.get("message") or payload or exc)
-        except Exception:
-            return exc.response.text[:500] or str(exc)
-    return str(exc)
+def _error_text(exc: Exception, platform: str) -> str:
+    label = "Google Ads" if platform == "google_ads" else "Meta Ads"
+    if isinstance(exc, ValueError) and str(exc).startswith(("Choose a more recent Google Ads date range.", "Choose a custom date range", "Start date must", "End date must")):
+        return str(exc)
+    if isinstance(exc, RefreshError):
+        return google_refresh_error(exc)
+    if isinstance(exc, requests.HTTPError):
+        return provider_error(label, exc)
+    if isinstance(exc, requests.RequestException):
+        return f"Could not reach {label}. Try refreshing again shortly."
+    return f"Could not refresh {label}. Check your connection in Insights and try again."
+
+
+def _validated_selection(value: str) -> str:
+    try:
+        return normalize_selection(value)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+def _previous_selection(value: str) -> str | None:
+    if ":" not in value:
+        return None
+    start, end = preceding_period(*custom_bounds(value))
+    return f"{start.isoformat()}:{end.isoformat()}"
 
 
 def _sync_google(uid: str, date_range: str) -> dict[str, Any]:
@@ -63,6 +82,14 @@ def _sync_google(uid: str, date_range: str) -> dict[str, Any]:
         login_customer_id=connection.get("loginCustomerId"),
         start_date=date_range,
     )
+    previous_range = _previous_selection(date_range)
+    previous_rows = []
+    if previous_range:
+        previous = fetch_daily_campaign_history(
+            uid, customer_id=customer_id, login_customer_id=connection.get("loginCustomerId"),
+            start_date=previous_range,
+        )
+        previous_rows = previous.get("dailyCampaignPerformance") or []
     synced_at = int(time.time())
     save_google_sync_summary(
         uid,
@@ -75,7 +102,7 @@ def _sync_google(uid: str, date_range: str) -> dict[str, Any]:
     save_google_daily(
         uid,
         account_id=customer_id,
-        rows=daily.get("dailyCampaignPerformance") or [],
+        rows=(daily.get("dailyCampaignPerformance") or []) + previous_rows,
         synced_at=synced_at,
     )
     return {
@@ -94,7 +121,14 @@ def _sync_meta(uid: str, date_range: str) -> dict[str, Any]:
         return {"platform": "meta_ads", "status": "skipped", "message": "Meta Ads is not connected or no account is selected."}
 
     try:
+        if 0 < float(connection.get("tokenExpiresAt") or 0) <= time.time():
+            return {"platform": "meta_ads", "status": "error", "message": reconnect_message("Meta Ads")}
         result = sync_meta_campaign_performance(uid, date_range=date_range)
+        previous_range = _previous_selection(date_range)
+        previous_rows = []
+        if previous_range:
+            previous = sync_meta_campaign_performance(uid, date_range=previous_range)
+            previous_rows = previous.get("dailyCampaignPerformance") or []
         save_meta_campaign_sync(
             uid,
             date_range=result.get("dateRange") or date_range,
@@ -106,7 +140,7 @@ def _sync_meta(uid: str, date_range: str) -> dict[str, Any]:
         save_meta_daily(
             uid,
             account_id=account_id,
-            rows=result.get("dailyCampaignPerformance") or [],
+            rows=(result.get("dailyCampaignPerformance") or []) + previous_rows,
         )
         return {
             "platform": "meta_ads",
@@ -116,7 +150,7 @@ def _sync_meta(uid: str, date_range: str) -> dict[str, Any]:
             "syncedAt": int(time.time()),
         }
     except Exception as exc:
-        save_meta_sync_error(uid, _error_text(exc))
+        save_meta_sync_error(uid, _error_text(exc, "meta_ads"))
         raise
 
 
@@ -127,7 +161,15 @@ def campaign_intelligence_briefing(
     user=Depends(require_campaign_intelligence_user),
 ):
     platforms = filter_for_user(user, platforms)
+    date_range = _validated_selection(date_range)
     try:
+        if ":" in date_range:
+            for row in list_briefings(user["uid"], limit=100):
+                if row.get("dateRange") == date_range and row.get("platformFilter") == platforms:
+                    return row
+            return {"generatedAt": 0, "dateRange": date_range, "platformFilter": platforms,
+                    "headline": "Ready to analyze", "summary": "Select Analyze Campaigns to refresh and analyze this custom date range.",
+                    "topPriorityText": "No saved analysis yet.", "campaignsAnalyzed": 0}
         if not user.get("is_admin"):
             data = get_db().collection("users").document(user["uid"]).get().to_dict() or {}
             tier, _ = get_tier_and_status(data)
@@ -152,10 +194,10 @@ def analyze_campaigns(
     user=Depends(require_campaign_intelligence_user),
 ):
     platform_filter = filter_for_user(user, payload.platforms)
+    date_range = _validated_selection(payload.dateRange)
     reservation = reserve_analysis(user)
     try:
         uid = user["uid"]
-        date_range = payload.dateRange
         platform_results: list[dict[str, Any]] = []
 
         selected = ["google_ads", "meta_ads"] if platform_filter == "all" else [platform_filter]
@@ -168,7 +210,7 @@ def analyze_campaigns(
                 platform_results.append({
                     "platform": platform,
                     "status": "error",
-                    "message": _error_text(exc),
+                    "message": _error_text(exc, platform),
                 })
 
         successful = [item for item in platform_results if item.get("status") == "success"]
@@ -182,7 +224,7 @@ def analyze_campaigns(
 
         if not successful:
             return {"ok": False, "partial": True, "platformResults": platform_results, "briefing": None}
-        briefing = build_briefing(uid, date_range=date_range, platform_filter=platform_filter)
+        briefing = build_briefing(uid, date_range=date_range, platform_filter=platform_filter, successful_platforms={item["platform"] for item in successful})
         if int(briefing.get("campaignsAnalyzed") or 0) > 0:
             milestone(get_db(), uid, "first_campaign_analysis_completed", metadata={"platform": platform_filter, "campaignsAnalyzed": briefing.get("campaignsAnalyzed")})
         return {

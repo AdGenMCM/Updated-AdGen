@@ -8,6 +8,7 @@ import requests
 
 from .config import get_settings
 from .store import get_connection
+from integrations.date_selection import custom_bounds, last_completed_days
 
 
 ACCOUNT_FIELDS = ",".join(
@@ -96,6 +97,8 @@ ADSET_INSIGHT_FIELDS = ",".join(
 )
 
 DATE_PRESETS = {
+    "TODAY": "today",
+    "YESTERDAY": "yesterday",
     "LAST_7_DAYS": "last_7d",
     "LAST_14_DAYS": "last_14d",
     "LAST_30_DAYS": "last_30d",
@@ -139,6 +142,12 @@ def _insight_date_params(
     end_date: str | None = None,
 ) -> tuple[dict[str, Any], str]:
     requested = str(date_range or "LAST_30_DAYS").upper()
+    if ":" in requested:
+        since, until = custom_bounds(requested)
+        return {"time_range": json.dumps({"since": since.isoformat(), "until": until.isoformat()})}, requested
+    if requested == "LAST_90_DAYS":
+        since, until = last_completed_days(90)
+        return {"time_range": json.dumps({"since": since.isoformat(), "until": until.isoformat()})}, requested
     if requested == "CUSTOM":
         since = _validated_iso_date(start_date, "Start date")
         until = _validated_iso_date(end_date, "End date")

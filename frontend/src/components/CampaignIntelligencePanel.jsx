@@ -2,7 +2,13 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "re
 import { createPortal } from "react-dom";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { auth } from "../firebaseConfig";
+import AdDateRangePicker from "./AdDateRangePicker";
+import { dateRangeLabel } from "./adDateRanges";
+import { integrationError, reconnectMessage } from "../services/adIntegrationErrors";
+import { connectGoogleAds } from "../services/googleAdsService";
+import { connectMetaAds } from "../services/metaAdsService";
 import "./CampaignIntelligencePanel.css";
+import { REVIEW_FILTERS, PAGE_SIZE, filterCampaigns, paginateCampaigns, buildPriorities, isHistorical } from "./campaignReviewView";
 
 const API_BASE = (process.env.REACT_APP_API_BASE_URL || "http://localhost:8000").trim();
 
@@ -16,21 +22,6 @@ function timeLabel(value) {
   if (!value) return "just now";
   const date = new Date(Number(value) * 1000);
   return Number.isNaN(date.getTime()) ? "just now" : date.toLocaleString();
-}
-
-function dateRangeLabel(value) {
-  const labels = {
-    TODAY: "Today",
-    YESTERDAY: "Yesterday",
-    LAST_7_DAYS: "Last 7 days",
-    LAST_14_DAYS: "Last 14 days",
-    LAST_30_DAYS: "Last 30 days",
-    LAST_90_DAYS: "Last 90 days",
-    THIS_MONTH: "This month",
-    LAST_MONTH: "Last month",
-    MAXIMUM: "Maximum available",
-  };
-  return labels[value] || "Last 30 days";
 }
 
 function actionLevelLabel(value) {
@@ -66,7 +57,7 @@ async function authorizedFetch(path, options = {}) {
   return body;
 }
 
-export default function CampaignIntelligencePanel({ dateRange: initialDateRange = "LAST_30_DAYS", fixedPlatform = null }) {
+export default function CampaignIntelligencePanel({ dateRange: initialDateRange = "LAST_30_DAYS", fixedPlatform = null, onDateRangeChange }) {
   const { refreshWorkspace } = useWorkspace() || {};
   const [briefing, setBriefing] = useState(null);
   const [quota, setQuota] = useState(null);
@@ -79,8 +70,15 @@ export default function CampaignIntelligencePanel({ dateRange: initialDateRange 
   const [expandedId, setExpandedId] = useState(null);
   const [expandedAssessmentId, setExpandedAssessmentId] = useState(null);
   const [timelineOpen, setTimelineOpen] = useState(false);
+  const [reviewSearch, setReviewSearch] = useState("");
+  const [reviewStatus, setReviewStatus] = useState("active");
+  const [reviewPlatform, setReviewPlatform] = useState("all");
+  const [reviewPage, setReviewPage] = useState(1);
+  const reviewHeadingRef = useRef(null);
   const [timelineFilter, setTimelineFilter] = useState("all");
+  const [pendingDates, setPendingDates] = useState(false);
   const [dateRange, setDateRange] = useState(initialDateRange || "LAST_30_DAYS");
+  const loadSequence = useRef(0);
   const [platformFilter, setPlatformFilter] = useState(fixedPlatform || "all");
   const [analyzing, setAnalyzing] = useState(false);
   const [analysisStage, setAnalysisStage] = useState("");
@@ -89,12 +87,14 @@ export default function CampaignIntelligencePanel({ dateRange: initialDateRange 
   const findingDrawerRef = useRef(null);
 
   const load = async ({ quiet = false } = {}) => {
+    const sequence = ++loadSequence.current;
     if (!quiet) setLoading(true);
     setError("");
     try {
       const body = await authorizedFetch(
         `/campaign-intelligence/briefing?date_range=${encodeURIComponent(dateRange)}&platforms=${encodeURIComponent(platformFilter)}`
       );
+      if (sequence !== loadSequence.current) return;
       setBriefing(body || {});
       await refreshQuota();
       setExpandedId(null);
@@ -102,15 +102,17 @@ export default function CampaignIntelligencePanel({ dateRange: initialDateRange 
       const historyBody = await authorizedFetch("/campaign-intelligence/history?limit=30");
       setHistory(Array.isArray(historyBody?.items) ? historyBody.items : []);
     } catch (err) {
+      if (sequence !== loadSequence.current) return;
       setBriefing(null);
       setError(err?.message || "Could not prepare Campaign Intelligence.");
     } finally {
-      if (!quiet) setLoading(false);
+      if (!quiet && sequence === loadSequence.current) setLoading(false);
     }
   };
 
   const analyzeCampaigns = async () => {
-    if (analyzing || (quota?.cap != null && quota.remaining <= 0)) return;
+    if (analyzing || loading || pendingDates || (quota?.cap != null && quota.remaining <= 0)) return;
+    ++loadSequence.current;
     setAnalyzing(true);
     setAnalysisWarning("");
     setError("");
@@ -133,12 +135,15 @@ export default function CampaignIntelligencePanel({ dateRange: initialDateRange 
       if (result?.partial) {
         const failures = (result?.platformResults || [])
           .filter((item) => item.status === "error" || item.status === "skipped")
-          .map((item) => `${item.platform === "google_ads" ? "Google Ads" : "Meta Ads"}: ${item.message || item.status}`);
+          .map((item) => {
+            const label = item.platform === "google_ads" ? "Google Ads" : "Meta Ads";
+            return `${label}: ${item.status === "skipped" ? "Connect an advertising account in Insights to include this platform." : integrationError(label, 502, item.message)}`;
+          });
         setAnalysisWarning(failures.join(" · "));
       }
       const historyBody = await authorizedFetch("/campaign-intelligence/history?limit=30");
       setHistory(Array.isArray(historyBody?.items) ? historyBody.items : []);
-      setAnalysisStage("Analysis complete");
+      setAnalysisStage(result?.briefing ? "Analysis complete" : "Analysis could not be completed");
     } catch (err) {
       setError(err?.message || "Could not analyze campaigns.");
     } finally {
@@ -150,9 +155,15 @@ export default function CampaignIntelligencePanel({ dateRange: initialDateRange 
   };
 
   useEffect(() => {
+    setPlatformResults([]);
+    setAnalysisWarning("");
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dateRange, platformFilter]);
+
+  useEffect(() => {
+    if (initialDateRange) setDateRange(initialDateRange);
+  }, [initialDateRange]);
 
   useLayoutEffect(() => {
     if (!expandedId) return;
@@ -189,6 +200,52 @@ export default function CampaignIntelligencePanel({ dateRange: initialDateRange 
     [briefing]
   );
 
+  const availableReviewPlatforms = useMemo(() => {
+    const platforms = new Set(campaignAssessments.map((item) => item.platform));
+    return ["google_ads", "meta_ads"].filter((platform) => platforms.has(platform));
+  }, [campaignAssessments]);
+  const filteredCampaigns = useMemo(() => filterCampaigns(campaignAssessments, {
+    search: reviewSearch, status: reviewStatus, platform: reviewPlatform,
+  }), [campaignAssessments, reviewSearch, reviewStatus, reviewPlatform]);
+  const review = useMemo(() => paginateCampaigns(filteredCampaigns, reviewPage), [filteredCampaigns, reviewPage]);
+  const priorities = useMemo(() => buildPriorities(briefing?.topRecommendation, campaignAssessments, findings), [briefing, campaignAssessments, findings]);
+  const historicalCount = useMemo(() => campaignAssessments.filter(isHistorical).length, [campaignAssessments]);
+  const findingById = useMemo(() => new Map(findings.map((finding) => [finding.id, finding])), [findings]);
+
+  // Review controls only change local presentation; they never request an analysis.
+  useEffect(() => {
+    setReviewSearch("");
+    setReviewStatus("active");
+    setReviewPlatform("all");
+    setReviewPage(1);
+    setExpandedAssessmentId(null);
+    setTimelineOpen(false);
+  }, [briefing]);
+
+  const updateReview = (setter, value) => {
+    setter(value);
+    setReviewPage(1);
+    setExpandedAssessmentId(null);
+  };
+
+  const changeReviewPage = (page) => {
+    setReviewPage(page);
+    setExpandedAssessmentId(null);
+    reviewHeadingRef.current?.scrollIntoView({ block: "start", behavior: "auto" });
+  };
+
+  const openCampaignReview = (id) => {
+    const all = filterCampaigns(campaignAssessments, { status: "all", platform: "all", search: "" });
+    const index = all.findIndex((item) => item.id === id);
+    if (index < 0) return;
+    setReviewSearch("");
+    setReviewStatus("all");
+    setReviewPlatform("all");
+    setReviewPage(Math.floor(index / PAGE_SIZE) + 1);
+    setExpandedAssessmentId(id);
+    reviewHeadingRef.current?.scrollIntoView({ block: "start", behavior: "auto" });
+  };
+
   const filteredHistory = useMemo(() => {
     if (timelineFilter === "all") return history;
     return history.filter((item) =>
@@ -223,26 +280,16 @@ export default function CampaignIntelligencePanel({ dateRange: initialDateRange 
       <section className="ci-analysisControl">
         <div className="ci-analysisControlIntro">
           <span>Analyze my campaigns</span>
-          <strong>Choose the history and platforms ADGen should review</strong>
-          <p>Refreshing performs a new read-only sync before rebuilding the briefing.</p>
+          <strong>Choose your date range and platforms</strong>
+          <p>Each new analysis refreshes campaign data. Filtering and browsing these results uses no additional analyses.</p>
           {quota?.cap != null && <p aria-live="polite"><strong>{quota.remaining} of {quota.cap} campaign analyses remaining</strong> {quota.periodSource === "pro_trial" ? "for this trial" : "this billing cycle"}.{quota.remaining <= 0 && " You can still review previous analyses."}</p>}
         </div>
 
         <div className="ci-analysisFields">
-          <label>
-            <span>Lookback</span>
-            <select value={dateRange} onChange={(event) => setDateRange(event.target.value)} disabled={analyzing}>
-              <option value="TODAY">Today</option>
-              <option value="YESTERDAY">Yesterday</option>
-              <option value="LAST_7_DAYS">Last 7 days</option>
-              <option value="LAST_14_DAYS">Last 14 days</option>
-              <option value="LAST_30_DAYS">Last 30 days</option>
-              <option value="LAST_90_DAYS">Last 90 days</option>
-              <option value="THIS_MONTH">This month</option>
-              <option value="LAST_MONTH">Last month</option>
-              <option value="MAXIMUM">Maximum available</option>
-            </select>
-          </label>
+          <AdDateRangePicker onPendingChange={setPendingDates} label="Lookback" value={dateRange} disabled={analyzing || loading} onChange={next => {
+            setDateRange(next);
+            onDateRangeChange?.(next);
+          }} />
 
           <label>
             <span>Platforms</span>
@@ -253,7 +300,7 @@ export default function CampaignIntelligencePanel({ dateRange: initialDateRange 
             </select>
           </label>
 
-          <button type="button" className="ci-analyzeButton" onClick={analyzeCampaigns} disabled={analyzing || (quota?.cap != null && quota.remaining <= 0)}>
+          <button type="button" className="ci-analyzeButton" onClick={analyzeCampaigns} disabled={analyzing || loading || pendingDates || (quota?.cap != null && quota.remaining <= 0)}>
             {analyzing
               ? "Analyzing campaigns…"
               : hasCompletedAnalysis
@@ -274,114 +321,134 @@ export default function CampaignIntelligencePanel({ dateRange: initialDateRange 
             </div>
           </div>
         )}
-        {analysisWarning && <div className="ci-analysisWarning">{analysisWarning}</div>}
+        {analysisWarning && <div className="ci-analysisWarning">{analysisWarning}
+          {platformResults.filter(item => item.status === "error" && integrationError(item.platform === "google_ads" ? "Google Ads" : "Meta Ads", 502, item.message) === reconnectMessage(item.platform === "google_ads" ? "Google Ads" : "Meta Ads")).map(item => <button key={item.platform} type="button" className="ci-analyzeButton" onClick={async () => {
+            try { await (item.platform === "google_ads" ? connectGoogleAds() : connectMetaAds()); }
+            catch (err) { setError(err?.message || "Could not reconnect. Try again from Insights."); }
+          }}>Reconnect {item.platform === "google_ads" ? "Google Ads" : "Meta Ads"}</button>)}
+        </div>}
       </section>
 
-      <header className="ci-header">
+      <header className="ci-header ci-overviewHeader">
         <div>
           <span className="ci-eyebrow">Read-only campaign briefing</span>
           <h3>{briefing?.headline || "Your campaign briefing"}</h3>
           <p>{briefing?.summary}</p>
-          <small>
-            {dateRangeLabel(briefing?.dateRange || dateRange)} · Last analyzed {timeLabel(briefing?.generatedAt)}
-          </small>
-        </div>
-
-        <div className="ci-headerActions">
-          <button type="button" className="ci-secondaryButton" onClick={() => setTimelineOpen((value) => !value)}>
-            {timelineOpen ? "Hide timeline" : "View timeline"}
-          </button>
         </div>
       </header>
 
-      <section className="ci-analysisMeta" aria-label="Analysis details">
-        <div><small>Lookback</small><strong>{dateRangeLabel(briefing?.dateRange || dateRange)}</strong></div>
-        <div><small>Platforms</small><strong>{platformFilter === "all" ? "Google + Meta" : platformFilter === "google_ads" ? "Google Ads" : "Meta Ads"}</strong></div>
-        <div><small>Campaigns</small><strong>{briefing?.campaignsAnalyzed || 0}</strong></div>
-        <div><small>Impressions reviewed</small><strong>{Number(briefing?.analysisMetadata?.impressionsReviewed || 0).toLocaleString()}</strong></div>
-        <div><small>Confidence</small><strong>{titleCase(briefing?.health?.confidence || briefing?.executiveBriefing?.confidence || "Learning")}</strong></div>
-        <div><small>Last analyzed</small><strong>{timeLabel(briefing?.generatedAt)}</strong></div>
+      <div className="ci-compactMeta" aria-label="Analysis details">
+        <span>{dateRangeLabel(briefing?.dateRange || dateRange)}</span>
+        <span>{Array.isArray(briefing?.platformsAnalyzed) && briefing.platformsAnalyzed.length
+          ? briefing.platformsAnalyzed.join(" + ") : "No platforms reviewed"}</span>
+        <span>{briefing?.campaignsAnalyzed ?? campaignAssessments.length} campaigns reviewed</span>
+        <span>{Number(briefing?.analysisMetadata?.impressionsReviewed || 0).toLocaleString()} impressions</span>
+        <span>{titleCase(health.confidence || briefing?.executiveBriefing?.confidence || "Learning")} confidence</span>
+        <span>{hasCompletedAnalysis ? `Last analyzed ${timeLabel(briefing.generatedAt)}` : "Not yet analyzed"}</span>
+      </div>
+
+      <section className="ci-healthOverview" aria-label="Campaign health overview">
+        <div className="ci-overviewSectionHead">
+          <h4>Campaign health overview</h4>
+          <span className={`ci-campaignStatus ${health.status || "learning"}`}>{health.label || "Learning"}</span>
+        </div>
+        <div className="ci-healthTiles">
+          {[
+            ["priority", "Priority", health.priorityCampaigns],
+            ["attention", "Needs attention", health.attentionCampaigns],
+            ["opportunity", "Opportunities", health.opportunities],
+            ["healthy", "Healthy", health.healthy],
+            ["learning", "Learning", health.learning],
+            ["historical", "Paused / ended", Number(health.paused || 0) + Number(health.ended || 0)],
+          ].map(([status, label, count]) => (
+            <button key={status} type="button" className={`ci-healthTile ${status}`}
+              aria-pressed={reviewStatus === status} disabled={!campaignAssessments.length}
+              onClick={() => {
+                updateReview(setReviewStatus, reviewStatus === status ? "active" : status);
+                setReviewSearch(""); setReviewPlatform("all");
+                reviewHeadingRef.current?.scrollIntoView({ block: "start", behavior: "auto" });
+              }}>
+              <strong>{count || 0}</strong><span>{label}</span>
+            </button>
+          ))}
+        </div>
       </section>
 
-      <div className="ci-readOnly">
-        ADGen provides recommendations only. It never changes budgets, bids,
-        targeting, keywords, campaign status, or settings.
-      </div>
-
-      <div className={`ci-health ${health.status || "learning"}`}>
-        <div>
-          <span>Campaign health</span>
-          <strong>{health.label || "Learning"}</strong>
-        </div>
-        <div className="ci-healthCounts">
-          <span>{health.priorityCampaigns || 0} priority</span>
-          <span>{health.attentionCampaigns || 0} needs attention</span>
-          <span>{health.opportunities || 0} opportunities</span>
-          <span>{health.healthy || 0} healthy</span>
-          {!!health.learning && <span>{health.learning} still learning</span>}
-          {!!health.paused && <span>{health.paused} paused</span>}
-          {!!health.ended && <span>{health.ended} inactive</span>}
-        </div>
-      </div>
-      {briefing?.topRecommendation && (
-        <section className={`ci-topRecommendation ${briefing.topRecommendation.actionLevel || "review"}`}>
-          <div className="ci-topRecommendationHead">
-            <div>
-              <span>Recommended next step</span>
-              <strong>
-                {briefing.topRecommendation.campaignName
-                  ? `${briefing.topRecommendation.campaignName}: ${briefing.topRecommendation.title || "Review this campaign"}`
-                  : briefing.topRecommendation.title}
-              </strong>
-            </div>
-            <small>
-              {actionLevelLabel(briefing.topRecommendation.actionLevel)} · {titleCase(briefing.topRecommendation.confidence || "low")} confidence
-            </small>
+      {!!priorities.length && (
+        <section className="ci-priorities" aria-label="Recommended actions">
+          <div className="ci-overviewSectionHead">
+            <h4>{priorities.length > 1 ? `Your top ${priorities.length} priorities` : "Recommended next step"}</h4>
+            <span>Based on available evidence</span>
           </div>
-
-          <div className="ci-topRecommendationGrid">
-            <div className="primary">
-              <span>What to do</span>
-              <p>{briefing.topRecommendation.action}</p>
-            </div>
-            <div>
-              <span>Why this action</span>
-              <p>{briefing.topRecommendation.why}</p>
-            </div>
-            <div>
-              <span>What to watch next</span>
-              <p>{briefing.topRecommendation.watchNext}</p>
-            </div>
-          </div>
-
-          {briefing.topRecommendation.findingId && (
-            <button
-              type="button"
-              className="ci-topRecommendationEvidence"
-              onClick={() => setExpandedId(briefing.topRecommendation.findingId)}
-            >
-              View Detailed Finding →
-            </button>
-          )}
+          {priorities.map((item, index) => (
+            <article key={item.key} className={`ci-priorityCard ${item.actionLevel || "review"}`}>
+              <span className="ci-priorityNumber" aria-hidden="true">{index + 1}</span>
+              <div className="ci-priorityContent">
+                <div className="ci-priorityMeta">
+                  <span>{[item.campaignName, item.platformLabel].filter(Boolean).join(" · ") || "Account overview"}</span>
+                  <span>{actionLevelLabel(item.actionLevel)} · {titleCase(item.confidence || "low")} confidence</span>
+                </div>
+                <h5>{item.title || "Review campaign performance"}</h5>
+                <p>{item.action}</p>
+                {(item.why || item.watchNext) && (
+                  <details className="ci-priorityExplanation">
+                    <summary>Why this action &amp; what to watch</summary>
+                    {item.why && <p><strong>Why:</strong> {item.why}</p>}
+                    {item.watchNext && <p><strong>Watch next:</strong> {item.watchNext}</p>}
+                  </details>
+                )}
+                {item.findingId && findingById.has(item.findingId) ? (
+                  <button type="button" className="ci-topRecommendationEvidence" onClick={() => setExpandedId(item.findingId)}>View detailed finding →</button>
+                ) : item.assessmentId ? (
+                  <button type="button" className="ci-topRecommendationEvidence" onClick={() => openCampaignReview(item.assessmentId)}>Review this campaign →</button>
+                ) : null}
+              </div>
+            </article>
+          ))}
         </section>
       )}
       {!!campaignAssessments.length && (
         <section className="ci-campaignBreakdown">
-          <div className="ci-campaignBreakdownHeader">
+          <div className="ci-campaignBreakdownHeader" ref={reviewHeadingRef}>
             <div>
               <span>Campaign review</span>
-              <strong>Review the campaigns that need attention</strong>
-              <p>
-                Priority campaigns appear first. Open a campaign to see what is
-                working, what needs attention, and why ADGen reached that conclusion.
-              </p>
+              <strong>Find the campaigns that need attention</strong>
+              <p>Highest priority first. Open a campaign for recommendations and supporting data.</p>
             </div>
             <span className="ci-campaignCount">{campaignAssessments.length} analyzed</span>
           </div>
-
+          <div className="ci-reviewFilters">
+            <label className="ci-reviewSearch"><span>Search campaigns</span>
+              <input type="search" placeholder="Search by campaign name…" value={reviewSearch}
+                onChange={(event) => updateReview(setReviewSearch, event.target.value)} />
+            </label>
+            <label><span>Campaign health</span>
+              <select value={reviewStatus} onChange={(event) => updateReview(setReviewStatus, event.target.value)}>
+                {REVIEW_FILTERS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </label>
+            {availableReviewPlatforms.length > 1 && <label><span>Platform</span>
+              <select value={reviewPlatform} onChange={(event) => updateReview(setReviewPlatform, event.target.value)}>
+                <option value="all">All platforms</option>
+                <option value="google_ads">Google Ads</option>
+                <option value="meta_ads">Meta Ads</option>
+              </select>
+            </label>}
+          </div>
+          <div className="ci-reviewResults" aria-live="polite">
+            <span>{review.total ? `Showing ${review.start + 1}–${review.end} of ${review.total}` : "0 matching campaigns"}</span>
+            {reviewStatus === "active" && historicalCount > 0 && (
+              <button type="button" onClick={() => updateReview(setReviewStatus, "historical")}>View {historicalCount} paused / ended</button>
+            )}
+            {(reviewStatus !== "active" || reviewSearch || reviewPlatform !== "all") && (
+              <button type="button" onClick={() => { updateReview(setReviewStatus, "active"); setReviewSearch(""); setReviewPlatform("all"); }}>Reset filters</button>
+            )}
+          </div>
+          {!review.total && <div className="ci-reviewEmpty">No campaigns match these filters. {historicalCount > 0 ? "Paused and ended campaigns remain available in the health filter." : "Try a different search or health filter."}</div>}
           <div className="ci-campaignAssessmentList">
-            {campaignAssessments.map((assessment) => {
+            {review.items.map((assessment) => {
               const assessmentExpanded = expandedAssessmentId === assessment.id;
+              const relatedIds = (assessment.findingIds || []).filter((id) => findingById.has(id));
               return (
                 <article
                   key={assessment.id}
@@ -411,8 +478,8 @@ export default function CampaignIntelligencePanel({ dateRange: initialDateRange 
                             </>
                           )}
                       </small>
-                      <strong>{assessment.campaignName}</strong>
-                      <p>{assessment.summary}</p>
+                      <strong title={assessment.campaignName}>{assessment.campaignName}</strong>
+                      <span className="ci-assessmentSummary">{assessment.summary}</span>
                     </span>
                     <span className={`ci-confidence ${assessment.confidence || "low"}`}>
                       {titleCase(assessment.confidence || "low")} confidence
@@ -524,21 +591,18 @@ export default function CampaignIntelligencePanel({ dateRange: initialDateRange 
                         </div>
                       </div>
 
-                      {!!assessment.findingIds?.length && (
+                      {relatedIds.length > 0 && (
                         <div className="ci-relatedFindings">
                           <div className="ci-relatedFindingsHeader">
                             <span>Why ADGen flagged this campaign</span>
                             <strong>
-                              Review {assessment.findingIds.length} reason
-                              {assessment.findingIds.length === 1 ? "" : "s"} behind this conclusion
+                              Review {relatedIds.length} available detailed finding{relatedIds.length === 1 ? "" : "s"}
                             </strong>
                           </div>
 
                           <div className="ci-relatedFindingsList">
-                            {assessment.findingIds.map((findingId) => {
-                              const relatedFinding = findings.find(
-                                (finding) => finding.id === findingId
-                              );
+                            {relatedIds.map((findingId) => {
+                              const relatedFinding = findingById.get(findingId);
 
                               if (!relatedFinding) return null;
 
@@ -560,12 +624,20 @@ export default function CampaignIntelligencePanel({ dateRange: initialDateRange 
                           </div>
                         </div>
                       )}
+                      {(assessment.findingIds || []).length > relatedIds.length && (
+                        <p className="ci-reviewAvailability">This briefing includes a limited set of detailed findings. The campaign conclusion, recommendation and available evidence above are still available.</p>
+                      )}
                     </div>
                   )}
                 </article>
               );
             })}
           </div>
+          {review.pageCount > 1 && <nav className="ci-reviewPagination" aria-label="Campaign review pages">
+            <button type="button" disabled={review.page <= 1} onClick={() => changeReviewPage(review.page - 1)}>← Previous</button>
+            <span>Page {review.page} of {review.pageCount}</span>
+            <button type="button" disabled={review.page >= review.pageCount} onClick={() => changeReviewPage(review.page + 1)}>Next →</button>
+          </nav>}
         </section>
       )}
 
@@ -679,6 +751,10 @@ export default function CampaignIntelligencePanel({ dateRange: initialDateRange 
         </div>
       </details>
 
+      <button type="button" className="ci-historyToggle" aria-expanded={timelineOpen} onClick={() => setTimelineOpen((value) => !value)}>
+        <span><strong>Analysis history</strong><small>Review previous campaign briefings</small></span>
+        <span>{timelineOpen ? "Hide −" : "Open +"}</span>
+      </button>
       {timelineOpen && (
         <div className="ci-timelinePanel">
           <div className="ci-timelineHeader">
@@ -724,6 +800,8 @@ export default function CampaignIntelligencePanel({ dateRange: initialDateRange 
 
       {!findings.length ? (
         briefing?.healthyAnalysis && Object.keys(briefing.healthyAnalysis).length ? (
+          <details className="ci-additionalIntelligence ci-healthyDisclosure">
+            <summary><div><span>Stable campaign performance</span><strong>Review supporting evidence and healthy campaign signals</strong></div><small>Open review</small></summary>
           <div className="ci-healthyBriefing">
             <div className="ci-healthyIntro">
               <div>
@@ -804,6 +882,7 @@ export default function CampaignIntelligencePanel({ dateRange: initialDateRange 
               </div>
             )}
           </div>
+          </details>
         ) : (
           <div className="ci-empty">
             <h4>Campaign Intelligence is still learning</h4>
@@ -818,6 +897,12 @@ export default function CampaignIntelligencePanel({ dateRange: initialDateRange 
           </div>
         )
       ) : null}
+
+      {!!findings.length && !!briefing?.dataNotes?.length && <details className="ci-additionalIntelligence ci-dataNotesDisclosure">
+        <summary><div><span>Data notes</span><strong>Coverage and limitations</strong></div><small>Open notes</small></summary>
+        <div className="ci-notes ci-dataNotes">{briefing.dataNotes.map((note, index) => <span key={`note-${index}`}>{note}</span>)}</div>
+      </details>}
+      <p className="ci-readOnlyFooter">Read-only analysis. ADGen never changes budgets, bids, targeting, keywords, campaign status, or settings.</p>
 
       {expandedId && createPortal((() => {
         const selectedFinding = findings.find((finding) => finding.id === expandedId);
