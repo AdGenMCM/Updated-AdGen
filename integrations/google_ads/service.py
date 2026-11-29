@@ -9,7 +9,7 @@ from .config import get_settings
 from .store import get_connection
 
 
-ADS_API_VERSION = "v22"
+ADS_API_VERSION = "v26"
 
 
 def _validated_iso_date(value: str | None, label: str) -> str:
