@@ -773,7 +773,7 @@ def _campaign_template(
             subject="ADGen is ready when your next campaign is",
             preview="One final reminder that your creative workspace remains available.",
             eyebrow="A final check-in",
-            heading="We will keep this simple, {name}.",
+            heading=f"We will keep this simple, {name}.",
             intro=body,
             detail=(
                 "There is nothing you need to do today. When the next campaign, launch, or content "
